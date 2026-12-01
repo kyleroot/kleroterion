@@ -1,3 +1,10 @@
+// Package kleroterion implements the random selection procedure of RFC 3797,
+// "Publicly Verifiable Nominations Committee (NomCom) Random Selection".
+//
+// The procedure picks people from a published list using numbers that
+// nobody controls and anybody can check afterwards, such as lottery results:
+// given the same list and the same numbers, everyone computes the same
+// selection.
 package kleroterion
 
 import (
@@ -21,7 +28,14 @@ type Lottery struct {
 	key  string
 }
 
-// NewLottery creates a new Lottery.
+// nonNumeric matches everything that cannot be part of a decimal number.
+var nonNumeric = regexp.MustCompile(`[^0-9.]+`)
+
+// NewLottery creates a Lottery over names, in the order published, keyed by
+// inputs. Each input is one source of randomness, given as the numbers it
+// produced, for example "9319" or "2, 5, 12, 8, 10". The numbers of an input
+// may be in any order and separated by anything that is not a digit or a
+// decimal point; RFC 3797 has them sorted before use.
 func NewLottery(inputs []string, names []string) *Lottery {
 	var l Lottery
 
@@ -34,9 +48,21 @@ func NewLottery(inputs []string, names []string) *Lottery {
 	return &l
 }
 
+// Draw selects n names from the pool. The result maps each position in the
+// selection, counting from 1, to the name selected at that position: RFC 3797
+// selects in order, so that the first names stand if a later one is
+// disqualified.
+//
+// It returns an error if n is negative or larger than the pool.
 func (l *Lottery) Draw(n int) (map[int]string, error) {
 	results := make(map[int]string)
 	remaining := len(l.pool)
+	if n < 0 || n > remaining {
+		return nil, fmt.Errorf("kleroterion: cannot draw %d from a pool of %d", n, remaining)
+	}
+	if remaining > math.MaxUint16 {
+		return nil, fmt.Errorf("kleroterion: a pool of %d is larger than the %d supported", remaining, math.MaxUint16)
+	}
 
 	// Initialize selected.
 	selected := make([]int, remaining)
@@ -47,7 +73,10 @@ func (l *Lottery) Draw(n int) (map[int]string, error) {
 
 	for i := 0; i < n; i, remaining = i+1, remaining-1 {
 		hash := hash(l.key, i)
-		rem, _ := modulo(uint16(remaining), hash)
+		rem, err := modulo(uint16(remaining), hash)
+		if err != nil {
+			return nil, err
+		}
 		for j := 0; j < len(l.pool); j++ {
 			if selected[j] > 0 {
 				rem--
@@ -68,8 +97,7 @@ func format(inputs []string) string {
 
 	for _, input := range inputs {
 		// Remove any non-float-related characters.
-		reg, _ := regexp.Compile("[^0-9\\.]+")
-		input := reg.ReplaceAllString(input, " ")
+		input := nonNumeric.ReplaceAllString(input, " ")
 
 		// Parse floats and sort.
 		var floats []float64
@@ -107,8 +135,8 @@ func hash(key string, iter int) [16]byte {
 }
 
 // Modulo operation for a very large 16-byte dividend by a comparatively small 16-bit divisor.
-func modulo(divisor uint16, dividend [16]byte) (int16, error) {
-	var rem uint16
+func modulo(divisor uint16, dividend [16]byte) (int, error) {
+	var rem uint32
 
 	// Cannot divide by zero.
 	if divisor == 0 {
@@ -116,11 +144,11 @@ func modulo(divisor uint16, dividend [16]byte) (int16, error) {
 	}
 
 	for i := 0; i < 16; i++ {
-		rem = (rem << 8) + uint16(dividend[i])
-		rem %= divisor
+		rem = (rem << 8) + uint32(dividend[i])
+		rem %= uint32(divisor)
 	}
 
-	return int16(rem), nil
+	return int(rem), nil
 }
 
 // Determines the number of bits of entropy required to select N candidates from a pool of size P.
