@@ -48,8 +48,11 @@ func main() {
 ## Development
 
 ```sh
-go test ./...
+go test ./...                                  # unit, example and property tests
+go test . -run '^$' -fuzz '^FuzzDraw$' -fuzztime 30s   # also FuzzModulo, FuzzFormat
 ```
+
+Besides the RFC's worked example, the tests state properties with [rapid](https://pgregory.net/rapid) and check them on generated inputs: the remainder agrees with arbitrary-precision arithmetic, a draw selects distinct members of the pool, a longer draw extends a shorter one, the key ignores the order and separators of a source's numbers, and the entropy estimate equals the bits needed to tell every possible selection apart. rapid is a test dependency only; the package itself uses the standard library alone.
 
 ## Licence
 

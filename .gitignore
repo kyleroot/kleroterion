@@ -2,3 +2,5 @@
 *.test
 *.out
 /bin/
+# Failing inputs saved by rapid
+testdata/rapid/

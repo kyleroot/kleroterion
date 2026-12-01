@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
-	"testing/quick"
 )
 
 func TestEntropy(t *testing.T) {
@@ -174,40 +173,6 @@ func TestModuloWithLargeDivisor(t *testing.T) {
 		if got, _ := modulo(divisor, dividend); got != want {
 			t.Errorf("modulo(%d) = %d, want %d", divisor, got, want)
 		}
-	}
-}
-
-// Property: for any pool and inputs, drawing n names yields n distinct names
-// from the pool at positions 1 to n, and the same draw again gives the same
-// answer.
-func TestDrawSelectsDistinctNamesDeterministically(t *testing.T) {
-	property := func(size uint8, pick uint8, a, b uint32) bool {
-		names := make([]string, int(size))
-		for i := range names {
-			names[i] = fmt.Sprintf("name-%d", i)
-		}
-		n := 0
-		if len(names) > 0 {
-			n = int(pick) % (len(names) + 1)
-		}
-		inputs := []string{fmt.Sprint(a), fmt.Sprintf("%d, %d", b, a)}
-		first, err := NewLottery(inputs, names).Draw(n)
-		if err != nil || len(first) != n {
-			return false
-		}
-		seen := map[string]bool{}
-		for position := 1; position <= n; position++ {
-			name, ok := first[position]
-			if !ok || seen[name] || len(name) < 6 {
-				return false
-			}
-			seen[name] = true
-		}
-		second, _ := NewLottery(inputs, names).Draw(n)
-		return reflect.DeepEqual(first, second)
-	}
-	if err := quick.Check(property, &quick.Config{MaxCount: 2000}); err != nil {
-		t.Error(err)
 	}
 }
 
