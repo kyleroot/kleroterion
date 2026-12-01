@@ -1,6 +1,8 @@
 package kleroterion
 
 import (
+	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -29,17 +31,19 @@ func FuzzModulo(f *testing.F) {
 }
 
 // FuzzFormat feeds arbitrary text as random sources. Either the text is
-// rejected, or the key has one "/"-terminated field per source, each holding
-// at least one number, and nothing but digits, points and slashes.
+// refused with ErrInvalidSource, or the key is canonical: one field per
+// source, each a run of numbers in the RFC's form, and formatting the key's
+// own numbers again gives the same key.
 func FuzzFormat(f *testing.F) {
 	f.Add("9319", "2, 5, 12, 8, 10")
 	f.Add("", "...")
 	f.Add("1e9 -3 +4 0x10", "٣ 1.5.2 ½")
+	f.Add("007 0.50 .5 5.", "3 and 4; 123456789012345678901234567890")
 	f.Fuzz(func(t *testing.T, a, b string) {
 		key, err := format([]string{a, b})
 		if err != nil {
-			if key != "" {
-				t.Fatalf("format(%q, %q) returned both a key %q and an error", a, b, key)
+			if !errors.Is(err, ErrInvalidSource) || key != "" {
+				t.Fatalf("format(%q, %q) = %q, %v; want an empty key and ErrInvalidSource", a, b, key, err)
 			}
 			return
 		}
@@ -50,48 +54,59 @@ func FuzzFormat(f *testing.F) {
 		if rest := strings.Trim(key, "0123456789./"); rest != "" {
 			t.Fatalf("format(%q, %q) = %q holds something other than digits, points and slashes", a, b, key)
 		}
+		// Both sources hold the same count of numbers as their fields hold points.
+		for i, source := range []string{a, b} {
+			numbers := 0
+			for _, token := range strings.FieldsFunc(source, isSeparator) {
+				if strings.ContainsAny(token, "0123456789.") {
+					numbers++
+				}
+			}
+			if got := strings.Count(fields[i], "."); got != numbers {
+				t.Fatalf("source %q has %d numbers but its field %q has %d", source, numbers, fields[i], got)
+			}
+		}
 	})
 }
 
 // FuzzDraw draws from pools of arbitrary size with arbitrary sources. It
 // must never panic, must refuse impossible sizes, and otherwise must select
-// exactly n distinct members of the pool.
+// exactly n distinct members of the pool, with working that adds up.
 func FuzzDraw(f *testing.F) {
 	f.Add("9319", "2, 5, 12, 8, 10", uint16(25), int32(10))
-	f.Add("", "", uint16(0), int32(0))
 	f.Add("1", "2", uint16(0), int32(0))
 	f.Add("7", "8 9", uint16(300), int32(300))
 	f.Add("1", "2", uint16(3), int32(-1))
+	f.Add("", "x", uint16(3), int32(1))
 	f.Fuzz(func(t *testing.T, a, b string, size uint16, n int32) {
 		size %= 600 // keep each run quick
 		names := make([]string, size)
 		for i := range names {
-			names[i] = string(rune('a'+i%26)) + "-" + strings.Repeat("x", i/26)
+			names[i] = fmt.Sprintf("name-%d", i)
 		}
 		lottery, err := NewLottery([]string{a, b}, names)
 		if err != nil {
-			return // sources that are not numbers are refused
-		}
-		selected, err := lottery.Draw(int(n))
-		if n < 0 || int(n) > len(names) {
-			if err == nil {
-				t.Fatalf("Draw(%d) from %d names returned no error", n, len(names))
+			if !errors.Is(err, ErrInvalidSource) {
+				t.Fatalf("NewLottery: %v, want ErrInvalidSource or success", err)
 			}
 			return
 		}
-		if err != nil {
-			t.Fatalf("Draw(%d) from %d names: %v", n, len(names), err)
-		}
-		if len(selected) != int(n) {
-			t.Fatalf("Draw(%d) selected %d names", n, len(selected))
-		}
-		seen := map[string]bool{}
-		for position := 1; position <= int(n); position++ {
-			name, ok := selected[position]
-			if !ok || seen[name] {
-				t.Fatalf("position %d: missing or repeated name %q", position, name)
+		steps, err := lottery.Steps(int(n))
+		if n < 0 || int(n) > len(names) {
+			if !errors.Is(err, ErrDrawSize) {
+				t.Fatalf("Steps(%d) from %d names: err = %v, want ErrDrawSize", n, len(names), err)
 			}
-			seen[name] = true
+			return
+		}
+		if err != nil || len(steps) != int(n) {
+			t.Fatalf("Steps(%d) from %d names = %d steps, %v", n, len(names), len(steps), err)
+		}
+		seen := map[int]bool{}
+		for i, s := range steps {
+			if s.Position < 1 || s.Position > len(names) || seen[s.Position] || names[s.Position-1] != s.Name || s.Remaining != len(names)-i {
+				t.Fatalf("step %d is inconsistent: %+v", i+1, s)
+			}
+			seen[s.Position] = true
 		}
 	})
 }

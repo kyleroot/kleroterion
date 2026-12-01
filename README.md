@@ -1,64 +1,113 @@
 # kleroterion
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/kyleroot/kleroterion.svg)](https://pkg.go.dev/github.com/kyleroot/kleroterion)
+
 A Go implementation of [RFC 3797](https://www.rfc-editor.org/rfc/rfc3797), "Publicly Verifiable Nominations Committee (NomCom) Random Selection".
 
 The procedure picks people from a published list using numbers that nobody controls and anybody can check afterwards, such as lottery results. Given the same list and the same numbers, everyone computes the same selection, so nobody has to trust whoever ran the draw.
 
 The name is that of the [allotment machine](https://en.wikipedia.org/wiki/Kleroterion) the Athenians used to pick citizens for public office.
 
-## Use
+## From the command line
 
 ```sh
-go get github.com/kyleroot/kleroterion
+go install github.com/kyleroot/kleroterion/cmd/kleroterion@latest
+
+kleroterion -names volunteers.txt -n 10 \
+    -source "9319" -source "2, 5, 12, 8, 10" -source "9, 18, 26, 34, 41, 45"
 ```
+
+`volunteers.txt` holds the published list, one name to a line, in the published order. Each `-source` is one source of randomness, given as the numbers it produced. With the list and numbers of the RFC's own example, it prints:
+
+```
+Pool of 25, selecting 10.
+22 bits of entropy needed.
+
+Key is:
+ 9319./2.5.8.10.12./9.18.26.34.41.45./
+index        hex value of MD5        div  selected
+ 1  990DD0A5692A029A98B5E01AA28F3459  25  -> 17 <-
+ 2  3691E55CB63FCC37914430B2F70B5EC6  24  ->  7 <-
+ ...
+10  31CB111C4A4EBE9287CEAE16FE51B909  16  -> 13 <-
+
+Selected, in order:
+ 1. Lee (17)
+ 2. Doc (7)
+ ...
+10. Pandora (13)
+```
+
+The key and the table are laid out as the RFC's reference program prints them, so the output can be compared with a run of that program, or checked by hand.
+
+## As a library
 
 ```go
-package main
-
-import (
-	"fmt"
-
-	"github.com/kyleroot/kleroterion"
+lottery, err := kleroterion.NewLottery(
+	[]string{"9319", "2, 5, 12, 8, 10", "9, 18, 26, 34, 41, 45"}, // the sources, in order
+	names, // the published list, in order
 )
-
-func main() {
-	// The pool, in the order it was published.
-	names := []string{"John", "Mary", "Bashful", "Dopey", "Sleepy"}
-
-	// One string per source of randomness, holding the numbers it produced.
-	inputs := []string{"9319", "2, 5, 12, 8, 10", "9, 18, 26, 34, 41, 45"}
-
-	lottery, err := kleroterion.NewLottery(inputs, names)
-	if err != nil {
-		panic(err) // a source held something that is not a number
-	}
-	selected, err := lottery.Draw(2)
-	if err != nil {
-		panic(err)
-	}
-	fmt.Println(selected[1], selected[2]) // first and second selected
+if err != nil {
+	return err // a source was not numbers, or the list had a blank or repeated name
 }
+
+selected, err := lottery.Draw(10) // []string, in order of selection
 ```
 
-`NewLottery` refuses a source that holds no number, or something that is not one, such as `1.5.2`. A selection is only verifiable if everyone derives the same key, so a typing mistake is reported rather than read as zero.
+| | |
+|---|---|
+| `Draw(n)` | The `n` names selected, in order |
+| `DrawEligible(n, eligible)` | The same, passing over anyone `eligible` rejects, as the RFC prescribes when someone selected cannot serve |
+| `Steps(n)` | The working for each selection: hash, divisor, position in the list |
+| `WriteTranscript(w, n)` | That working, printed as above |
+| `Key()` | The key string derived from the sources |
+| `EntropyNeeded(n, p)` | Bits of entropy needed to select `n` of `p` fairly (section 3.3 of the RFC) |
 
-`Draw(n)` returns the selection in order: position 1 is the first name selected. RFC 3797 selects in order so that the earlier choices stand if a later one turns out to be ineligible.
+Selection is in order, and a longer draw begins with the shorter one: if a selected person is ineligible, the next is taken without disturbing those already chosen.
 
-## What it does and does not do
+## How sources are read
 
-- Follows the RFC's algorithm: the numbers of each source are sorted and formatted into a key, and each selection is an MD5 hash of that key reduced modulo the number of names remaining.
-- Reproduces the worked example in section 6 of the RFC; the tests check it.
+- Numbers are separated by spaces, commas or semicolons, and may be given in any order: the RFC sorts them, because the same lottery result is reported sometimes as drawn and sometimes in numeric order.
+- A number is a plain decimal: `12`, `0.5`, `3.25`. It may be of any length and is used exactly as written, apart from leading and trailing zeros. Nothing is rounded.
+- A word standing alone, as in `3 and 4`, is ignored.
+- Anything else that contains a digit or a point is refused: `-3`, `1e9`, `0x10`, `1.5.2`, `5%`. So is a source with no number in it. A selection is only verifiable if everyone derives the same key, so a typing mistake is reported and never guessed at.
+
+## What it does not do
+
+- It does not gather the random numbers, or judge how much entropy your sources hold. Section 3 of the RFC explains how to choose them. `EntropyNeeded` tells you how much you need.
+- MD5, which the RFC specifies, limits the usable entropy to 128 bits. It is used here to mix public numbers, not to protect anything.
 - Pools of up to 65,535 names.
-- It does not gather the random numbers or judge whether they hold enough entropy for your pool. Section 3 of the RFC explains how to choose sources. MD5 limits the usable entropy to 128 bits.
+- Alphanumeric sources, which the RFC strongly advises against, are not supported.
 
-## Development
+## How it is checked
+
+- **The RFC's worked example**, all sixteen rows of its table.
+- **Real selections.** Three IETF Nominations Committee draws, as announced by their chairs (2004, 2012 and 2013), are reproduced exactly: key, hashes and positions.
+- **The RFC's own program.** The C program printed in the RFC can be built with `hack/reference/build.sh`, and the tests then compare this package's output with its output, line for line, on thousands of generated cases. See below for two corrections made to that program.
+- **Properties**, with [rapid](https://pgregory.net/rapid): the key holds exactly the numbers given, in order, checked against exact rational arithmetic; a draw selects distinct members of the pool; drawing everything is a permutation; a longer draw extends a shorter one; the working in each step is consistent; the entropy figure is exact.
+- **Fuzzing** of the number parser, the remainder and the draw.
 
 ```sh
-go test ./...                                  # unit, example and property tests
-go test . -run '^$' -fuzz '^FuzzDraw$' -fuzztime 30s   # also FuzzModulo, FuzzFormat
+go test ./...
+
+# against the RFC's program (needs a C compiler and OpenSSL headers)
+hack/reference/build.sh /tmp/rfc3797 && KLEROTERION_REFERENCE=/tmp/rfc3797 go test -run Reference .
+
+go test . -run '^$' -fuzz '^FuzzDraw$' -fuzztime 30s   # also FuzzFormat, FuzzModulo
 ```
 
-Besides the RFC's worked example, the tests state properties with [rapid](https://pgregory.net/rapid) and check them on generated inputs: the remainder agrees with arbitrary-precision arithmetic, a draw selects distinct members of the pool, a longer draw extends a shorter one, the key ignores the order and separators of a source's numbers, and the entropy estimate equals the bits needed to tell every possible selection apart. rapid is a test dependency only; the package itself uses the standard library alone.
+rapid is used only by the tests; the package itself needs nothing beyond the standard library.
+
+### The RFC's reference program, and two corrections to it
+
+The comparison builds the program exactly as the RFC prints it, with two corrections, made by `hack/reference/build.sh` and described there:
+
+- **Its table of selections is given enough memory.** As printed, the program allocates half of what the table needs and writes past the end. For small pools that goes unnoticed; at the largest pool size the program crashes. The correction changes the size of one allocation and nothing else, and where the uncorrected program runs at all, the two print identical results.
+- **Fractional numbers are sorted.** The RFC's text says to order each source's values; the program as printed sorts whole numbers but leaves fractional ones in the order typed. With the correction it sorts both, as this package does.
+
+With those, the two agree on whole and fractional sources alike. Where they still differ is only in limits: the program reads at most 16 sources of 16 numbers, with whole numbers that fit a machine word, and this package has no such limits.
+
+Neither correction is in the RFC's [errata](https://www.rfc-editor.org/errata/rfc3797) at the time of writing. If you use the program as printed with fractional sources typed out of order, it will give a different selection from this package.
 
 ## Licence
 
