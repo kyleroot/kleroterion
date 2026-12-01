@@ -28,17 +28,24 @@ func FuzzModulo(f *testing.F) {
 	})
 }
 
-// FuzzFormat feeds arbitrary text as random sources. The key must have one
-// "/"-terminated field per source and hold nothing but digits, points and
-// slashes, whatever was typed.
+// FuzzFormat feeds arbitrary text as random sources. Either the text is
+// rejected, or the key has one "/"-terminated field per source, each holding
+// at least one number, and nothing but digits, points and slashes.
 func FuzzFormat(f *testing.F) {
 	f.Add("9319", "2, 5, 12, 8, 10")
 	f.Add("", "...")
 	f.Add("1e9 -3 +4 0x10", "٣ 1.5.2 ½")
 	f.Fuzz(func(t *testing.T, a, b string) {
-		key := format([]string{a, b})
-		if strings.Count(key, "/") != 2 || !strings.HasSuffix(key, "/") {
-			t.Fatalf("format(%q, %q) = %q: want two fields, each ending in a slash", a, b, key)
+		key, err := format([]string{a, b})
+		if err != nil {
+			if key != "" {
+				t.Fatalf("format(%q, %q) returned both a key %q and an error", a, b, key)
+			}
+			return
+		}
+		fields := strings.Split(key, "/")
+		if len(fields) != 3 || fields[2] != "" || fields[0] == "" || fields[1] == "" {
+			t.Fatalf("format(%q, %q) = %q: want two non-empty fields, each ending in a slash", a, b, key)
 		}
 		if rest := strings.Trim(key, "0123456789./"); rest != "" {
 			t.Fatalf("format(%q, %q) = %q holds something other than digits, points and slashes", a, b, key)
@@ -52,7 +59,8 @@ func FuzzFormat(f *testing.F) {
 func FuzzDraw(f *testing.F) {
 	f.Add("9319", "2, 5, 12, 8, 10", uint16(25), int32(10))
 	f.Add("", "", uint16(0), int32(0))
-	f.Add("7", "x", uint16(300), int32(300))
+	f.Add("1", "2", uint16(0), int32(0))
+	f.Add("7", "8 9", uint16(300), int32(300))
 	f.Add("1", "2", uint16(3), int32(-1))
 	f.Fuzz(func(t *testing.T, a, b string, size uint16, n int32) {
 		size %= 600 // keep each run quick
@@ -60,7 +68,11 @@ func FuzzDraw(f *testing.F) {
 		for i := range names {
 			names[i] = string(rune('a'+i%26)) + "-" + strings.Repeat("x", i/26)
 		}
-		selected, err := NewLottery([]string{a, b}, names).Draw(int(n))
+		lottery, err := NewLottery([]string{a, b}, names)
+		if err != nil {
+			return // sources that are not numbers are refused
+		}
+		selected, err := lottery.Draw(int(n))
 		if n < 0 || int(n) > len(names) {
 			if err == nil {
 				t.Fatalf("Draw(%d) from %d names returned no error", n, len(names))

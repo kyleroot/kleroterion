@@ -95,8 +95,9 @@ func TestModuloByZero(t *testing.T) {
 func TestFormat(t *testing.T) {
 	// Values taken Section 6 of the RFC.
 	inputs := []string{"9319", "2, 5, 12, 8, 10", "9, 18, 26, 34, 41, 45"}
-	if "9319./2.5.8.10.12./9.18.26.34.41.45./" != format(inputs) {
-		t.Fail()
+	key, err := format(inputs)
+	if err != nil || key != "9319./2.5.8.10.12./9.18.26.34.41.45./" {
+		t.Errorf("format = %q, %v", key, err)
 	}
 }
 
@@ -133,7 +134,10 @@ func TestDraw(t *testing.T) {
 		"2, 5, 12, 8, 10",
 		"9, 18, 26, 34, 41, 45",
 	}
-	lotto := NewLottery(inputs, names)
+	lotto, err := NewLottery(inputs, names)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	knownGoodResults := map[int]string{
 		1:  "Lee",
@@ -154,7 +158,10 @@ func TestDraw(t *testing.T) {
 }
 
 func TestDrawRejectsImpossibleSizes(t *testing.T) {
-	lotto := NewLottery([]string{"1"}, []string{"a", "b", "c"})
+	lotto, err := NewLottery([]string{"1"}, []string{"a", "b", "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, n := range []int{-1, 4, 100} {
 		if _, err := lotto.Draw(n); err == nil {
 			t.Errorf("Draw(%d) from a pool of 3 returned no error", n)
@@ -162,6 +169,30 @@ func TestDrawRejectsImpossibleSizes(t *testing.T) {
 	}
 	if got, err := lotto.Draw(0); err != nil || len(got) != 0 {
 		t.Errorf("Draw(0) = %v, %v; want an empty selection", got, err)
+	}
+}
+
+func TestNewLotteryRejectsSourcesThatAreNotNumbers(t *testing.T) {
+	names := []string{"a", "b", "c"}
+	for _, inputs := range [][]string{
+		{"1.5.2"},        // two decimal points
+		{"9319", "."},    // a lone point
+		{"9319", "..."},  // points only
+		{"9319", ""},     // an empty source
+		{"9319", "none"}, // words only
+		{"7", "3, 4, 5.6.7"},
+	} {
+		if lotto, err := NewLottery(inputs, names); err == nil {
+			t.Errorf("NewLottery(%q) returned %v and no error", inputs, lotto)
+		}
+	}
+	// Numbers written in the ways the RFC allows are still accepted.
+	for _, inputs := range [][]string{
+		{"9319"}, {"2, 5, 12, 8, 10"}, {"1.5 2.25"}, {"5."}, {".5"}, {"3 and 4"}, {"0"},
+	} {
+		if _, err := NewLottery(inputs, names); err != nil {
+			t.Errorf("NewLottery(%q): %v", inputs, err)
+		}
 	}
 }
 
@@ -183,7 +214,11 @@ func ExampleLottery_Draw() {
 		"Chastity", "Smith", "Pride", "Sloth", "Envy", "Anger", "Kasczynski"}
 	inputs := []string{"9319", "2, 5, 12, 8, 10", "9, 18, 26, 34, 41, 45"}
 
-	selected, err := NewLottery(inputs, names).Draw(3)
+	lottery, err := NewLottery(inputs, names)
+	if err != nil {
+		panic(err)
+	}
+	selected, err := lottery.Draw(3)
 	if err != nil {
 		panic(err)
 	}

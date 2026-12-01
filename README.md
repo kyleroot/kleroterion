@@ -28,13 +28,19 @@ func main() {
 	// One string per source of randomness, holding the numbers it produced.
 	inputs := []string{"9319", "2, 5, 12, 8, 10", "9, 18, 26, 34, 41, 45"}
 
-	selected, err := kleroterion.NewLottery(inputs, names).Draw(2)
+	lottery, err := kleroterion.NewLottery(inputs, names)
+	if err != nil {
+		panic(err) // a source held something that is not a number
+	}
+	selected, err := lottery.Draw(2)
 	if err != nil {
 		panic(err)
 	}
 	fmt.Println(selected[1], selected[2]) // first and second selected
 }
 ```
+
+`NewLottery` refuses a source that holds no number, or something that is not one, such as `1.5.2`. A selection is only verifiable if everyone derives the same key, so a typing mistake is reported rather than read as zero.
 
 `Draw(n)` returns the selection in order: position 1 is the first name selected. RFC 3797 selects in order so that the earlier choices stand if a later one turns out to be ineligible.
 

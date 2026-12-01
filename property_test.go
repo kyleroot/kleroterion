@@ -31,6 +31,37 @@ func genInputs(t *rapid.T) []string {
 	}), 1, 4).Draw(t, "inputs")
 }
 
+// draw makes a lottery and draws n names from it.
+func draw(inputs, names []string, n int) (map[int]string, error) {
+	lottery, err := NewLottery(inputs, names)
+	if err != nil {
+		return nil, err
+	}
+	return lottery.Draw(n)
+}
+
+// Property: a source is accepted exactly when it holds at least one number
+// and every run of digits and points in it is a number.
+func TestSourcesAreAcceptedExactlyWhenTheyAreNumbers(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		tokens := rapid.SliceOfN(rapid.SampledFrom([]string{"7", "12", "0", "3.5", "5.", ".5", "1.5.2", ".", "..", "4..2"}), 0, 6).Draw(t, "tokens")
+		separator := rapid.SampledFrom([]string{", ", " ", "; ", " and "}).Draw(t, "separator")
+		valid := len(tokens) > 0
+		for _, token := range tokens {
+			if strings.Count(token, ".") > 1 || token == "." {
+				valid = false
+			}
+		}
+		_, err := NewLottery([]string{strings.Join(tokens, separator)}, []string{"a", "b"})
+		if valid && err != nil {
+			t.Fatalf("rejected %q: %v", tokens, err)
+		}
+		if !valid && err == nil {
+			t.Fatalf("accepted %q", tokens)
+		}
+	})
+}
+
 // Property: modulo agrees with arbitrary-precision arithmetic for every
 // 128-bit dividend and every non-zero 16-bit divisor.
 func TestModuloMatchesBigArithmetic(t *testing.T) {
@@ -55,7 +86,7 @@ func TestDrawSelectsDistinctNamesRepeatably(t *testing.T) {
 		inputs := genInputs(t)
 		n := rapid.IntRange(0, len(names)).Draw(t, "n")
 
-		first, err := NewLottery(inputs, names).Draw(n)
+		first, err := draw(inputs, names, n)
 		if err != nil {
 			t.Fatalf("Draw(%d) from %d names: %v", n, len(names), err)
 		}
@@ -77,7 +108,7 @@ func TestDrawSelectsDistinctNamesRepeatably(t *testing.T) {
 			}
 			seen[name] = true
 		}
-		second, _ := NewLottery(inputs, names).Draw(n)
+		second, _ := draw(inputs, names, n)
 		if !reflect.DeepEqual(first, second) {
 			t.Fatal("the same draw gave two different selections")
 		}
@@ -94,11 +125,11 @@ func TestLongerDrawExtendsShorterDraw(t *testing.T) {
 		long := rapid.IntRange(0, len(names)).Draw(t, "long")
 		short := rapid.IntRange(0, long).Draw(t, "short")
 
-		longDraw, err := NewLottery(inputs, names).Draw(long)
+		longDraw, err := draw(inputs, names, long)
 		if err != nil {
 			t.Fatal(err)
 		}
-		shortDraw, err := NewLottery(inputs, names).Draw(short)
+		shortDraw, err := draw(inputs, names, short)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,8 +158,11 @@ func TestKeyIgnoresOrderAndSeparators(t *testing.T) {
 			}
 			return strings.Join(parts, sep)
 		}
-		a := format([]string{join(numbers, ", ")})
-		b := format([]string{join(shuffled, separator)})
+		a, errA := format([]string{join(numbers, ", ")})
+		b, errB := format([]string{join(shuffled, separator)})
+		if errA != nil || errB != nil {
+			t.Fatalf("format failed: %v, %v", errA, errB)
+		}
 		if a != b {
 			t.Fatalf("keys differ: %q and %q", a, b)
 		}

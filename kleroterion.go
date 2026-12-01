@@ -36,16 +36,20 @@ var nonNumeric = regexp.MustCompile(`[^0-9.]+`)
 // produced, for example "9319" or "2, 5, 12, 8, 10". The numbers of an input
 // may be in any order and separated by anything that is not a digit or a
 // decimal point; RFC 3797 has them sorted before use.
-func NewLottery(inputs []string, names []string) *Lottery {
-	var l Lottery
-
-	l.key = format(inputs)
-	l.pool = make(map[int]string)
+//
+// It returns an error if a source holds no number, or holds something that
+// is not a number, such as "1.5.2". A selection is only verifiable if
+// everyone derives the same key, so a typing mistake must not pass quietly.
+func NewLottery(inputs []string, names []string) (*Lottery, error) {
+	key, err := format(inputs)
+	if err != nil {
+		return nil, err
+	}
+	l := Lottery{key: key, pool: make(map[int]string)}
 	for i, name := range names {
 		l.pool[i] = name
 	}
-
-	return &l
+	return &l, nil
 }
 
 // Draw selects n names from the pool. The result maps each position in the
@@ -91,19 +95,27 @@ func (l *Lottery) Draw(n int) (map[int]string, error) {
 	return results, nil
 }
 
-func format(inputs []string) string {
+// format builds the key string of RFC 3797, section 4, step 3: the numbers
+// of each source in ascending order, each followed by a point, and each
+// source followed by a slash.
+func format(inputs []string) (string, error) {
 	var key string
 	inputSuffix := "/"
 
-	for _, input := range inputs {
-		// Remove any non-float-related characters.
-		input := nonNumeric.ReplaceAllString(input, " ")
+	for i, input := range inputs {
+		// Everything that cannot be part of a number separates numbers.
+		values := strings.Fields(nonNumeric.ReplaceAllString(input, " "))
+		if len(values) == 0 {
+			return "", fmt.Errorf("kleroterion: source %d (%q) holds no numbers", i+1, input)
+		}
 
 		// Parse floats and sort.
 		var floats []float64
-		values := strings.Fields(input)
 		for _, value := range values {
-			float, _ := strconv.ParseFloat(value, 64)
+			float, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				return "", fmt.Errorf("kleroterion: source %d (%q): %q is not a number", i+1, input, value)
+			}
 			floats = append(floats, float)
 		}
 		sort.Float64s(floats)
@@ -120,7 +132,7 @@ func format(inputs []string) string {
 		key = key + input + inputSuffix
 	}
 
-	return key
+	return key, nil
 }
 
 func hash(key string, iter int) [16]byte {
