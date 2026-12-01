@@ -1,6 +1,7 @@
 package kleroterion
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -66,7 +67,7 @@ func TestModulo(t *testing.T) {
 	var examples = []struct {
 		dividend  [16]byte
 		divisor   uint16
-		remainder int16
+		remainder int
 	}{
 		{[16]byte{0x99, 0x0D, 0xD0, 0xA5, 0x69, 0x2A, 0x02, 0x9A, 0x98, 0xB5, 0xE0, 0x1A, 0xA2, 0x8F, 0x34, 0x59}, 25, 16},
 		{[16]byte{0x36, 0x91, 0xE5, 0x5C, 0xB6, 0x3F, 0xCC, 0x37, 0x91, 0x44, 0x30, 0xB2, 0xF7, 0x0B, 0x5E, 0xC6}, 24, 6},
@@ -94,8 +95,9 @@ func TestModuloByZero(t *testing.T) {
 func TestFormat(t *testing.T) {
 	// Values taken Section 6 of the RFC.
 	inputs := []string{"9319", "2, 5, 12, 8, 10", "9, 18, 26, 34, 41, 45"}
-	if "9319./2.5.8.10.12./9.18.26.34.41.45./" != format(inputs) {
-		t.Fail()
+	key, err := format(inputs)
+	if err != nil || key != "9319./2.5.8.10.12./9.18.26.34.41.45./" {
+		t.Errorf("format = %q, %v", key, err)
 	}
 }
 
@@ -132,7 +134,10 @@ func TestDraw(t *testing.T) {
 		"2, 5, 12, 8, 10",
 		"9, 18, 26, 34, 41, 45",
 	}
-	lotto := NewLottery(inputs, names)
+	lotto, err := NewLottery(inputs, names)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	knownGoodResults := map[int]string{
 		1:  "Lee",
@@ -150,4 +155,78 @@ func TestDraw(t *testing.T) {
 	if !reflect.DeepEqual(knownGoodResults, actualResults) {
 		t.Fail()
 	}
+}
+
+func TestDrawRejectsImpossibleSizes(t *testing.T) {
+	lotto, err := NewLottery([]string{"1"}, []string{"a", "b", "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{-1, 4, 100} {
+		if _, err := lotto.Draw(n); err == nil {
+			t.Errorf("Draw(%d) from a pool of 3 returned no error", n)
+		}
+	}
+	if got, err := lotto.Draw(0); err != nil || len(got) != 0 {
+		t.Errorf("Draw(0) = %v, %v; want an empty selection", got, err)
+	}
+}
+
+func TestNewLotteryRejectsSourcesThatAreNotNumbers(t *testing.T) {
+	names := []string{"a", "b", "c"}
+	for _, inputs := range [][]string{
+		{"1.5.2"},        // two decimal points
+		{"9319", "."},    // a lone point
+		{"9319", "..."},  // points only
+		{"9319", ""},     // an empty source
+		{"9319", "none"}, // words only
+		{"7", "3, 4, 5.6.7"},
+	} {
+		if lotto, err := NewLottery(inputs, names); err == nil {
+			t.Errorf("NewLottery(%q) returned %v and no error", inputs, lotto)
+		}
+	}
+	// Numbers written in the ways the RFC allows are still accepted.
+	for _, inputs := range [][]string{
+		{"9319"}, {"2, 5, 12, 8, 10"}, {"1.5 2.25"}, {"5."}, {".5"}, {"3 and 4"}, {"0"},
+	} {
+		if _, err := NewLottery(inputs, names); err != nil {
+			t.Errorf("NewLottery(%q): %v", inputs, err)
+		}
+	}
+}
+
+// A divisor above 255 used to overflow the 16-bit running remainder.
+func TestModuloWithLargeDivisor(t *testing.T) {
+	dividend := [16]byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
+	// 2^128 - 1 mod 65535 is 0, since 2^16 = 1 (mod 65535); mod 1000 it is 455.
+	for divisor, want := range map[uint16]int{65535: 0, 1000: 455} {
+		if got, _ := modulo(divisor, dividend); got != want {
+			t.Errorf("modulo(%d) = %d, want %d", divisor, got, want)
+		}
+	}
+}
+
+// The example of RFC 3797, section 6.
+func ExampleLottery_Draw() {
+	names := []string{"John", "Mary", "Bashful", "Dopey", "Sleepy", "Grouchy", "Doc", "Sneazy", "Handsome",
+		"Cassandra", "Pollyanna", "Pendragon", "Pandora", "Faith", "Hope", "Charity", "Lee", "Longsuffering",
+		"Chastity", "Smith", "Pride", "Sloth", "Envy", "Anger", "Kasczynski"}
+	inputs := []string{"9319", "2, 5, 12, 8, 10", "9, 18, 26, 34, 41, 45"}
+
+	lottery, err := NewLottery(inputs, names)
+	if err != nil {
+		panic(err)
+	}
+	selected, err := lottery.Draw(3)
+	if err != nil {
+		panic(err)
+	}
+	for position := 1; position <= 3; position++ {
+		fmt.Println(position, selected[position])
+	}
+	// Output:
+	// 1 Lee
+	// 2 Doc
+	// 3 Mary
 }
