@@ -3,10 +3,8 @@ package kleroterion
 import (
 	"bytes"
 	"fmt"
-	"math/big"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 	"testing"
 
@@ -93,10 +91,11 @@ func TestAgainstReferenceProgramWithIntegers(t *testing.T) {
 	})
 }
 
-// Property: for sources with fractional numbers, given in ascending order,
-// both print the same key and table. (The RFC's program does not sort
-// fractional numbers, though the RFC's text says to; this package sorts
-// them, so the comparison supplies them already in order.)
+// Property: for sources with fractional numbers, typed in any order, both
+// print the same key and table. The RFC's program as printed does not sort
+// fractional numbers, though section 4 of the RFC says to order each
+// source's values; hack/reference/build.sh corrects that, and this checks
+// that the corrected program and this package then agree.
 func TestAgainstReferenceProgramWithFractions(t *testing.T) {
 	binary := referenceBinary(t)
 	rapid.Check(t, func(t *rapid.T) {
@@ -113,11 +112,7 @@ func TestAgainstReferenceProgramWithFractions(t *testing.T) {
 					rapid.StringOfN(rapid.RuneFrom([]rune("0123456789")), 0, 5, -1).Draw(t, "fraction"),
 					rapid.IntRange(1, 9).Draw(t, "last digit"))
 			}
-			sort.Slice(numbers, func(i, j int) bool {
-				a, _ := new(big.Rat).SetString(numbers[i])
-				b, _ := new(big.Rat).SetString(numbers[j])
-				return a.Cmp(b) < 0
-			})
+			numbers = rapid.Permutation(numbers).Draw(t, "as typed")
 			return strings.Join(numbers, " ")
 		}), 1, 5).Draw(t, "sources")
 

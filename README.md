@@ -83,7 +83,7 @@ Selection is in order, and a longer draw begins with the shorter one: if a selec
 
 - **The RFC's worked example**, all sixteen rows of its table.
 - **Real selections.** Three IETF Nominations Committee draws, as announced by their chairs (2004, 2012 and 2013), are reproduced exactly: key, hashes and positions.
-- **The RFC's own program.** The C program printed in the RFC can be built with `hack/reference/build.sh`, and the tests then compare this package's output with its output, line for line, on thousands of generated cases. See below for the one place they differ by design.
+- **The RFC's own program.** The C program printed in the RFC can be built with `hack/reference/build.sh`, and the tests then compare this package's output with its output, line for line, on thousands of generated cases. See below for two corrections made to that program.
 - **Properties**, with [rapid](https://pgregory.net/rapid): the key holds exactly the numbers given, in order, checked against exact rational arithmetic; a draw selects distinct members of the pool; drawing everything is a permutation; a longer draw extends a shorter one; the working in each step is consistent; the entropy figure is exact.
 - **Fuzzing** of the number parser, the remainder and the draw.
 
@@ -98,11 +98,16 @@ go test . -run '^$' -fuzz '^FuzzDraw$' -fuzztime 30s   # also FuzzFormat, FuzzMo
 
 rapid is used only by the tests; the package itself needs nothing beyond the standard library.
 
-### Differences from the RFC's reference program
+### The RFC's reference program, and two corrections to it
 
-- **Fractional numbers are sorted.** The RFC's text says to order each source's values; its program sorts whole numbers but leaves fractional ones in the order typed. This package follows the text.
-- **No limits on input size.** The program reads at most 16 sources of 16 numbers, with whole numbers that fit a machine word. This package has no such limits.
-- The program allocates too little memory for its table of selections; the build script corrects that one line so the comparison is sound.
+The comparison builds the program exactly as the RFC prints it, with two corrections, made by `hack/reference/build.sh` and described there:
+
+- **Its table of selections is given enough memory.** As printed, the program allocates half of what the table needs and writes past the end. For small pools that goes unnoticed; at the largest pool size the program crashes. The correction changes the size of one allocation and nothing else, and where the uncorrected program runs at all, the two print identical results.
+- **Fractional numbers are sorted.** The RFC's text says to order each source's values; the program as printed sorts whole numbers but leaves fractional ones in the order typed. With the correction it sorts both, as this package does.
+
+With those, the two agree on whole and fractional sources alike. Where they still differ is only in limits: the program reads at most 16 sources of 16 numbers, with whole numbers that fit a machine word, and this package has no such limits.
+
+Neither correction is in the RFC's [errata](https://www.rfc-editor.org/errata/rfc3797) at the time of writing. If you use the program as printed with fractional sources typed out of order, it will give a different selection from this package.
 
 ## Licence
 

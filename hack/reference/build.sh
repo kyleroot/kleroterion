@@ -7,9 +7,17 @@
 #
 #   - MD5. The RFC's code expects the MD5 routines of RFC 1321 in "global.h"
 #     and "MD5.h"; the headers written here map them onto OpenSSL's.
-#   - One correction. The code allocates `pool` bytes for an array of `pool`
-#     two-byte entries, and so writes past the end of it. The allocation is
-#     doubled here. Nothing else in the program is changed.
+#   - Two corrections, both applied below and nowhere else:
+#
+#     1. The code allocates `pool` bytes for an array of `pool` two-byte
+#        entries, and so writes past the end of it. The allocation is made
+#        the right size.
+#     2. Section 4 of the RFC says to order each source's values from
+#        smallest to largest. The code does that for whole numbers but
+#        leaves fractional ("float") values in the order typed. They are
+#        sorted here before the code formats them.
+#
+#   Neither is in the RFC's errata as of 2026-11-30.
 #
 # Usage: build.sh OUTPUT [RFC_TEXT]
 # Needs: a C compiler, OpenSSL headers (libssl-dev), and curl unless RFC_TEXT
@@ -36,9 +44,51 @@ awk '
 ' "$rfc" > "$work/reference.c"
 grep -q 'longremainder' "$work/reference.c" || { echo "could not find the reference code in $rfc" >&2; exit 1; }
 
-before=$(grep -c 'malloc ( (size_t)pool )' "$work/reference.c" || true)
-[ "$before" = 1 ] || { echo "the allocation to correct was not found exactly once" >&2; exit 1; }
+# Correction 1: the size of the selection table.
+[ "$(grep -c 'malloc ( (size_t)pool )' "$work/reference.c")" = 1 ] ||
+  { echo "the allocation to correct was not found exactly once" >&2; exit 1; }
 sed -i 's/malloc ( (size_t)pool )/malloc ( (size_t)pool * sizeof (unsigned short) )/' "$work/reference.c"
+
+# Correction 2: sort fractional values. The loop that formats them is
+# preceded by a sort of the (whole part, fractional digits) pairs.
+[ "$(grep -c 'for ( k = 0, j /= 2; k < j; k++ )' "$work/reference.c")" = 1 ] ||
+  { echo "the loop over fractional values was not found exactly once" >&2; exit 1; }
+sed -i 's|for ( k = 0, j /= 2; k < j; k++ )|j /= 2; kleroterion_sort_fractions ( array, sarray, j ); for ( k = 0; k < j; k++ )|' "$work/reference.c"
+cat >> "$work/reference.c" <<'C'
+
+/* Added by hack/reference/build.sh, not part of RFC 3797: order fractional
+   values by magnitude. A value is a whole part and a string of fractional
+   digits; a missing digit counts as zero. */
+static int kleroterion_compare ( long wa, char *fa, long wb, char *fb )
+{
+    if ( wa != wb )
+        return wa < wb ? -1 : 1;
+    for ( ; *fa || *fb; fa += ( *fa != 0 ), fb += ( *fb != 0 ) )
+    {
+        char ca = *fa ? *fa : '0', cb = *fb ? *fb : '0';
+        if ( ca != cb )
+            return ca < cb ? -1 : 1;
+    }
+    return 0;
+}
+
+void kleroterion_sort_fractions ( long *whole, char fraction[16][256], int count )
+{
+    int  pass, k;
+    long tw;
+    char tf[256];
+    for ( pass = 0; pass < count - 1; ++pass )
+        for ( k = 0; k < count - 1; ++k )
+            if ( kleroterion_compare ( whole[k], fraction[k],
+                                       whole[k+1], fraction[k+1] ) > 0 )
+            {
+                tw = whole[k]; whole[k] = whole[k+1]; whole[k+1] = tw;
+                strcpy ( tf, fraction[k] );
+                strcpy ( fraction[k], fraction[k+1] );
+                strcpy ( fraction[k+1], tf );
+            }
+}
+C
 
 : > "$work/global.h"
 cat > "$work/MD5.h" <<'H'
