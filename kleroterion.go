@@ -5,184 +5,337 @@
 // nobody controls and anybody can check afterwards, such as lottery results:
 // given the same list and the same numbers, everyone computes the same
 // selection.
+//
+// A Lottery is made from the random sources and the published list. Draw
+// gives the selection, Steps gives the working behind it, and
+// WriteTranscript prints that working in the layout the RFC uses, so that
+// anyone can check it.
 package kleroterion
 
 import (
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // RFC 3797 specifies MD5. It mixes public inputs here; nothing secret depends on it.
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
-	"regexp"
-	"sort"
-	"strconv"
+	"io"
+	"math/big"
 	"strings"
 )
 
-// MaxBitsEntropy is limited by the checksum algorithm used, in this case MD5.
-const MaxBitsEntropy = 128
+const (
+	// MaxBitsEntropy is the most entropy a selection can use, whatever the
+	// sources supply. It is limited by the hash the RFC specifies, MD5.
+	MaxBitsEntropy = 128
+	// MaxPoolSize is the largest pool the procedure supports: the counter
+	// mixed into each hash is two bytes long.
+	MaxPoolSize = 65535
+)
 
-// Lottery represents an individual use of the sortition process.
+var (
+	// ErrInvalidSource reports a random source that holds no number, or
+	// holds something that is not a plain decimal number.
+	ErrInvalidSource = errors.New("kleroterion: invalid random source")
+	// ErrInvalidPool reports a pool that cannot be drawn from: too large,
+	// or with a blank or repeated name.
+	ErrInvalidPool = errors.New("kleroterion: invalid pool")
+	// ErrDrawSize reports a request for a negative number of names, or for
+	// more names than are available.
+	ErrDrawSize = errors.New("kleroterion: invalid draw size")
+)
+
+// Lottery is one use of the selection procedure: a published list of names
+// and the key derived from the random sources. It does not change when
+// drawn from, so every call gives the same answer.
 type Lottery struct {
-	pool map[int]string
-	key  string
+	names []string
+	key   string
 }
 
-// nonNumeric matches everything that cannot be part of a decimal number.
-var nonNumeric = regexp.MustCompile(`[^0-9.]+`)
-
 // NewLottery creates a Lottery over names, in the order published, keyed by
-// inputs. Each input is one source of randomness, given as the numbers it
-// produced, for example "9319" or "2, 5, 12, 8, 10". The numbers of an input
-// may be in any order and separated by anything that is not a digit or a
-// decimal point; RFC 3797 has them sorted before use.
+// sources. Each source is one source of randomness, given as the numbers it
+// produced, for example "9319" or "2, 5, 12, 8, 10". Numbers are separated
+// by spaces, commas or semicolons and may be in any order: RFC 3797 has them
+// sorted before use. Words standing alone, as in "3 and 4", are ignored.
 //
-// It returns an error if a source holds no number, or holds something that
-// is not a number, such as "1.5.2". A selection is only verifiable if
-// everyone derives the same key, so a typing mistake must not pass quietly.
-func NewLottery(inputs []string, names []string) (*Lottery, error) {
-	key, err := format(inputs)
+// Numbers are plain decimals such as "12", "0.5" or "3.25", of any length,
+// and are used exactly as written apart from leading and trailing zeros.
+// Anything else that contains a digit or a point, such as "-3", "1e9",
+// "0x10" or "1.5.2", is refused with ErrInvalidSource, as is a source with
+// no number in it. A selection is only verifiable if everyone derives the
+// same key, so a typing mistake must not pass quietly.
+//
+// The pool may hold at most MaxPoolSize names, none blank and none repeated;
+// otherwise the error is ErrInvalidPool.
+func NewLottery(sources []string, names []string) (*Lottery, error) {
+	key, err := format(sources)
 	if err != nil {
 		return nil, err
 	}
-	l := Lottery{key: key, pool: make(map[int]string)}
-	for i, name := range names {
-		l.pool[i] = name
+	if len(names) > MaxPoolSize {
+		return nil, fmt.Errorf("%w: %d names, more than the %d supported", ErrInvalidPool, len(names), MaxPoolSize)
 	}
-	return &l, nil
+	seen := make(map[string]int, len(names))
+	for i, name := range names {
+		if strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("%w: name %d is blank", ErrInvalidPool, i+1)
+		}
+		if first, dup := seen[name]; dup {
+			return nil, fmt.Errorf("%w: %q is listed twice, at %d and %d", ErrInvalidPool, name, first, i+1)
+		}
+		seen[name] = i + 1
+	}
+	return &Lottery{names: append([]string(nil), names...), key: key}, nil
 }
 
-// Draw selects n names from the pool. The result maps each position in the
-// selection, counting from 1, to the name selected at that position: RFC 3797
-// selects in order, so that the first names stand if a later one is
-// disqualified.
-//
-// It returns an error if n is negative or larger than the pool.
-func (l *Lottery) Draw(n int) (map[int]string, error) {
-	results := make(map[int]string)
-	remaining := len(l.pool)
-	if n < 0 || n > remaining {
-		return nil, fmt.Errorf("kleroterion: cannot draw %d from a pool of %d", n, remaining)
-	}
-	if remaining > math.MaxUint16 {
-		return nil, fmt.Errorf("kleroterion: a pool of %d is larger than the %d supported", remaining, math.MaxUint16)
-	}
+// Key returns the key string derived from the random sources, as in section
+// 4 of the RFC: for example "9319./2.5.8.10.12./9.18.26.34.41.45./".
+// Publishing it lets others confirm they read the sources the same way.
+func (l *Lottery) Key() string {
+	return l.key
+}
 
-	// Initialize selected.
-	selected := make([]int, remaining)
-	for i := 0; i < remaining; i++ {
-		// Map 0 to 1, 1 to 2, 2 to 3, ...
-		selected[i] = i + 1
-	}
+// Size returns the number of names in the pool.
+func (l *Lottery) Size() int {
+	return len(l.names)
+}
 
-	for i := 0; i < n; i, remaining = i+1, remaining-1 {
-		hash := hash(l.key, i)
-		rem, err := modulo(uint16(remaining), hash)
+// Step is the working behind one selection.
+type Step struct {
+	// Index is the order of selection, counting from 1.
+	Index int
+	// Hash is the MD5 value derived for this selection.
+	Hash [md5.Size]byte
+	// Remaining is how many names were still unselected: the divisor.
+	Remaining int
+	// Position is the selected name's place in the published list,
+	// counting from 1.
+	Position int
+	// Name is the name selected.
+	Name string
+}
+
+// Steps selects n names and returns the working for each, in order of
+// selection. It returns ErrDrawSize if n is negative or larger than the pool.
+func (l *Lottery) Steps(n int) ([]Step, error) {
+	if n < 0 || n > len(l.names) {
+		return nil, fmt.Errorf("%w: cannot select %d from a pool of %d", ErrDrawSize, n, len(l.names))
+	}
+	taken := make([]bool, len(l.names))
+	steps := make([]Step, 0, n)
+	for i, remaining := 0, len(l.names); i < n; i, remaining = i+1, remaining-1 {
+		sum := hash(l.key, i)
+		skip, err := modulo(uint16(remaining), sum)
 		if err != nil {
 			return nil, err
 		}
-		for j := 0; j < len(l.pool); j++ {
-			if selected[j] > 0 {
-				rem--
-				if rem < 0 {
-					results[i+1] = l.pool[j]
-					selected[j] = 0
-					break
-				}
+		// The selected name is the one at this offset among those left.
+		for position, isTaken := range taken {
+			if isTaken {
+				continue
 			}
+			if skip == 0 {
+				taken[position] = true
+				steps = append(steps, Step{Index: i + 1, Hash: sum, Remaining: remaining, Position: position + 1, Name: l.names[position]})
+				break
+			}
+			skip--
 		}
 	}
-	return results, nil
+	return steps, nil
 }
 
-// format builds the key string of RFC 3797, section 4, step 3: the numbers
-// of each source in ascending order, each followed by a point, and each
-// source followed by a slash.
-func format(inputs []string) (string, error) {
-	var key string
-	inputSuffix := "/"
-
-	for i, input := range inputs {
-		// Everything that cannot be part of a number separates numbers.
-		values := strings.Fields(nonNumeric.ReplaceAllString(input, " "))
-		if len(values) == 0 {
-			return "", fmt.Errorf("kleroterion: source %d (%q) holds no numbers", i+1, input)
-		}
-
-		// Parse floats and sort.
-		var floats []float64
-		for _, value := range values {
-			float, err := strconv.ParseFloat(value, 64)
-			if err != nil {
-				return "", fmt.Errorf("kleroterion: source %d (%q): %q is not a number", i+1, input, value)
-			}
-			floats = append(floats, float)
-		}
-		sort.Float64s(floats)
-
-		// Format floats as specified by the RFC.
-		input = ""
-		for _, float := range floats {
-			// Strip trailing zeros.
-			trimmed := strings.TrimRight(fmt.Sprintf("%f", float), "0")
-			input = input + trimmed
-		}
-
-		// Assemble the key string.
-		key = key + input + inputSuffix
+// Draw selects n names from the pool and returns them in order of selection.
+// RFC 3797 selects in order so that the earlier choices stand if a later one
+// turns out to be ineligible: a draw of five begins with the same names as a
+// draw of three.
+//
+// It returns ErrDrawSize if n is negative or larger than the pool.
+func (l *Lottery) Draw(n int) ([]string, error) {
+	steps, err := l.Steps(n)
+	if err != nil {
+		return nil, err
 	}
-
-	return key, nil
+	names := make([]string, len(steps))
+	for i, step := range steps {
+		names[i] = step.Name
+	}
+	return names, nil
 }
 
-func hash(key string, iter int) [16]byte {
+// DrawEligible selects the first n names, in order of selection, for which
+// eligible returns true. It is the RFC's remedy for a selected person who
+// turns out to be ineligible or declines: they are passed over and the next
+// in the order is taken, without disturbing anyone already chosen.
+//
+// It returns ErrDrawSize if n is negative or fewer than n names are eligible.
+func (l *Lottery) DrawEligible(n int, eligible func(name string) bool) ([]string, error) {
+	if n < 0 {
+		return nil, fmt.Errorf("%w: cannot select %d", ErrDrawSize, n)
+	}
+	order, err := l.Draw(len(l.names))
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, name := range order {
+		if len(names) == n {
+			break
+		}
+		if eligible(name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) < n {
+		return nil, fmt.Errorf("%w: only %d of the %d names are eligible, and %d were wanted", ErrDrawSize, len(names), len(l.names), n)
+	}
+	return names, nil
+}
+
+// WriteTranscript selects n names and writes the working in the layout of
+// the RFC's own example: the key, then one line per selection with the hash,
+// the divisor and the position selected, then the names. Anyone holding the
+// published list and the sources can reproduce it.
+func (l *Lottery) WriteTranscript(w io.Writer, n int) error {
+	steps, err := l.Steps(n)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Key is:\n %s\n", l.key)
+	b.WriteString("index        hex value of MD5        div  selected\n")
+	for _, s := range steps {
+		fmt.Fprintf(&b, "%2d  %X  %2d  -> %2d <-\n", s.Index, s.Hash, s.Remaining, s.Position)
+	}
+	if len(steps) > 0 {
+		b.WriteString("\nSelected, in order:\n")
+		for _, s := range steps {
+			fmt.Fprintf(&b, "%2d. %s (%d)\n", s.Index, s.Name, s.Position)
+		}
+	}
+	_, err = io.WriteString(w, b.String())
+	return err
+}
+
+// EntropyNeeded returns the number of bits of entropy it takes to select n
+// names from a pool of p without favouring any outcome: the base-2 logarithm
+// of the number of ways of choosing n from p, rounded up. Section 3.3 of the
+// RFC explains why the random sources together should supply at least this
+// much. If the answer exceeds MaxBitsEntropy, no sources can supply enough:
+// some selections can never come up.
+//
+// It returns ErrDrawSize if n is negative or larger than p.
+func EntropyNeeded(n, p int) (int, error) {
+	if n < 0 || n > p {
+		return 0, fmt.Errorf("%w: cannot select %d from a pool of %d", ErrDrawSize, n, p)
+	}
+	ways := new(big.Int).Binomial(int64(p), int64(n))
+	// The smallest b with 2^b >= ways.
+	return new(big.Int).Sub(ways, big.NewInt(1)).BitLen(), nil
+}
+
+// decimal is a non-negative decimal number, kept as its digits so that no
+// precision is lost however long it is. whole has no leading zeros (it is
+// "0" for zero) and fraction has no trailing zeros.
+type decimal struct {
+	whole, fraction string
+}
+
+// parseDecimal reads a token such as "12", "0.50", ".5" or "5.".
+func parseDecimal(token string) (decimal, bool) {
+	whole, fraction, _ := strings.Cut(token, ".")
+	if whole == "" && fraction == "" {
+		return decimal{}, false
+	}
+	for _, r := range whole + fraction {
+		if r < '0' || r > '9' {
+			return decimal{}, false
+		}
+	}
+	whole = strings.TrimLeft(whole, "0")
+	if whole == "" {
+		whole = "0"
+	}
+	return decimal{whole: whole, fraction: strings.TrimRight(fraction, "0")}, true
+}
+
+// less orders decimals by value.
+func (d decimal) less(other decimal) bool {
+	if len(d.whole) != len(other.whole) {
+		return len(d.whole) < len(other.whole)
+	}
+	if d.whole != other.whole {
+		return d.whole < other.whole
+	}
+	// Fractions compare digit by digit; a prefix is the smaller number.
+	return d.fraction < other.fraction
+}
+
+// String formats the number as the RFC specifies: the whole part, a period,
+// and the fractional part, without leading or trailing zeros.
+func (d decimal) String() string {
+	return d.whole + "." + d.fraction
+}
+
+// isSeparator reports whether a character separates the numbers of a source.
+func isSeparator(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ',' || r == ';'
+}
+
+// format builds the key string of RFC 3797, section 4: the numbers of each
+// source in ascending order, each ending in a period, and each source
+// followed by a slash.
+func format(sources []string) (string, error) {
+	var key strings.Builder
+	for i, source := range sources {
+		var numbers []decimal
+		for _, token := range strings.FieldsFunc(source, isSeparator) {
+			if !strings.ContainsAny(token, "0123456789.") {
+				continue // a word standing alone, as in "3 and 4"
+			}
+			number, ok := parseDecimal(token)
+			if !ok {
+				return "", fmt.Errorf("%w: source %d (%q): %q is not a plain decimal number", ErrInvalidSource, i+1, source, token)
+			}
+			numbers = append(numbers, number)
+		}
+		if len(numbers) == 0 {
+			return "", fmt.Errorf("%w: source %d (%q) holds no numbers", ErrInvalidSource, i+1, source)
+		}
+		// An insertion sort: sources hold a handful of numbers.
+		for a := 1; a < len(numbers); a++ {
+			for b := a; b > 0 && numbers[b].less(numbers[b-1]); b-- {
+				numbers[b], numbers[b-1] = numbers[b-1], numbers[b]
+			}
+		}
+		for _, number := range numbers {
+			key.WriteString(number.String())
+		}
+		key.WriteByte('/')
+	}
+	return key.String(), nil
+}
+
+// hash derives the value for one selection: the MD5 of the key with the
+// selection's number, as two big-endian bytes, before and after it.
+func hash(key string, iter int) [md5.Size]byte {
 	affix := make([]byte, 2)
 	binary.BigEndian.PutUint16(affix, uint16(iter))
 
-	// Add two-byte prefix and suffix.
 	data := append(affix, []byte(key)...)
 	data = append(data, affix...)
 
-	return md5.Sum(data)
+	return md5.Sum(data) //nolint:gosec // specified by RFC 3797
 }
 
-// Modulo operation for a very large 16-byte dividend by a comparatively small 16-bit divisor.
-func modulo(divisor uint16, dividend [16]byte) (int, error) {
-	var rem uint32
-
-	// Cannot divide by zero.
+// modulo returns the remainder of a 128-bit big-endian dividend divided by a
+// 16-bit divisor.
+func modulo(divisor uint16, dividend [md5.Size]byte) (int, error) {
 	if divisor == 0 {
 		return 0, errors.New("kleroterion: cannot divide by zero")
 	}
-
-	for i := 0; i < 16; i++ {
-		rem = (rem << 8) + uint32(dividend[i])
-		rem %= uint32(divisor)
+	var rem uint32
+	for _, b := range dividend {
+		rem = (rem<<8 + uint32(b)) % uint32(divisor)
 	}
-
 	return int(rem), nil
-}
-
-// Determines the number of bits of entropy required to select N candidates from a pool of size P.
-func entropy(n int, p int) (int, error) {
-	i := 0
-	result := 0.0
-
-	// These cases represent invalid input values.
-	if (n < 1) || (n >= p) {
-		return 0, errors.New("kleroterion: invalid selection size")
-	}
-
-	for i = p; i > (p - n); i-- {
-		result += math.Log(float64(i))
-	}
-
-	for i = n; i > 1; i-- {
-		result -= math.Log(float64(i))
-	}
-
-	// Convert to the number of bits required.
-	result /= math.Log(float64(2))
-
-	return int(math.Ceil(result)), nil
 }

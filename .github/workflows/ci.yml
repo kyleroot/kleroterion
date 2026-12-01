@@ -23,6 +23,33 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  reference:
+    # Compares this package with the program printed in RFC 3797, which is
+    # fetched from the RFC Editor and built here; it is not kept in the
+    # repository.
+    name: against the RFC's program
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - run: hack/reference/build.sh "$RUNNER_TEMP/rfc3797"
+      - run: go test . -run Reference -rapid.checks=2000 -v
+        env:
+          KLEROTERION_REFERENCE: ${{ runner.temp }}/rfc3797
+
   fuzz:
     runs-on: ubuntu-latest
     steps:
