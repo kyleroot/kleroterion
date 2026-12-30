@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-30
 
-The first version with a Go module. The API differs from the 2016 code, which had no releases.
+The first release, and the first version with a Go module. The API differs from the 2016 code, which had no releases.
 
 ### Fixed
 
