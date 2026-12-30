@@ -33,7 +33,8 @@ const (
 
 var (
 	// ErrInvalidSource reports a random source that holds no number, or
-	// holds something that is not a plain decimal number.
+	// holds something that is not a plain decimal number. It also reports
+	// that no sources were given.
 	ErrInvalidSource = errors.New("kleroterion: invalid random source")
 	// ErrInvalidPool reports a pool that cannot be drawn from: too large,
 	// or with a blank or repeated name.
@@ -64,9 +65,15 @@ type Lottery struct {
 // no number in it. A selection is only verifiable if everyone derives the
 // same key, so a typing mistake must not pass quietly.
 //
+// At least one source is needed, or the error is ErrInvalidSource: with none,
+// anyone could work out the selection in advance.
+//
 // The pool may hold at most MaxPoolSize names, none blank and none repeated;
 // otherwise the error is ErrInvalidPool.
 func NewLottery(sources []string, names []string) (*Lottery, error) {
+	if len(sources) == 0 {
+		return nil, fmt.Errorf("%w: no sources given", ErrInvalidSource)
+	}
 	key, err := format(sources)
 	if err != nil {
 		return nil, err

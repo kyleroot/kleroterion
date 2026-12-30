@@ -9,6 +9,7 @@ The first release, and the first version with a Go module. The API differs from 
 - **Wrong selections from large pools.** The remainder of each hash was computed in 16 bits and overflowed once more than 255 names were left to choose from.
 - **Numbers were rounded.** Sources were read as floating point and printed to six decimal places, so a number with more than six fractional digits, or a whole number beyond about sixteen digits, changed the key. Numbers are now kept exactly, at any length.
 - **Mistyped sources were accepted.** `1.5.2` was read as zero, and `-3`, `1e9` and `0x10` as other numbers. They are now refused.
+- **A lottery could be made with no sources.** Its key was empty, so anyone could work out the selection in advance. `NewLottery` now returns `ErrInvalidSource`.
 
 ### Changed
 

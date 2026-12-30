@@ -146,6 +146,8 @@ func TestKeyFormatting(t *testing.T) {
 func TestInvalidSourcesAreRefused(t *testing.T) {
 	names := []string{"a", "b", "c"}
 	for _, sources := range [][]string{
+		// No sources at all: the key would be empty and the selection predictable.
+		nil, {},
 		{"1.5.2"}, {"9319", "."}, {"9319", "..."}, {"9319", ""}, {"9319", "none"}, {"7", "3, 4, 5.6.7"},
 		// Not plain decimals: these used to be read as other numbers.
 		{"-3"}, {"+4"}, {"1e9"}, {"0x10"}, {"5%"}, {"#7"}, {"1,000.5a"}, {"2-5-12"}, {"٣"}, {"½"},
