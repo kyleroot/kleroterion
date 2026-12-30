@@ -91,7 +91,7 @@ Selection is in order, and a longer draw begins with the shorter one: if a selec
 go test ./...
 
 # against the RFC's program (needs a C compiler and OpenSSL headers)
-hack/reference/build.sh /tmp/rfc3797 && KLEROTERION_REFERENCE=/tmp/rfc3797 go test -run Reference .
+hack/reference/build.sh /tmp/rfc3797 && KLEROTERION_REFERENCE=/tmp/rfc3797 go test . -run Reference -rapid.checks=2000
 
 go test . -run '^$' -fuzz '^FuzzDraw$' -fuzztime 30s   # also FuzzFormat, FuzzModulo
 ```
