@@ -21,6 +21,7 @@ kleroterion -names volunteers.txt -n 10 \
 
 ```
 Pool of 25, selecting 10.
+List fingerprint (SHA-256): 1b58e51b4163894cf0ee5ee43c5203d7b3e9c61593040442f032c5aeddcf0150
 22 bits of entropy needed.
 
 Key is:
@@ -67,6 +68,24 @@ Everyone else keeps their place, and the next in the order is added at the end. 
 
 A name must be spelled as it is in the list. One that is not in the list, or is given twice, is refused, and so is a draw for which too few eligible names remain. Someone named with `-ineligible` whom the draw never reaches does not appear in the output.
 
+### Checking that you have the same list
+
+The key depends only on the sources, so it cannot show that two people used the same list. The list fingerprint can: if yours matches, you have the same names in the same order. Publish it with the list, before the random numbers are known.
+
+It is the SHA-256 of the names in order, each followed by a single newline byte (`0x0A`). For a file with one name to a line and nothing else, that is the SHA-256 of the file, so it can be checked without this program:
+
+```sh
+sha256sum volunteers.txt    # on a Mac: shasum -a 256 volunteers.txt
+```
+
+The command skips blank lines and drops space around a name before it takes the fingerprint. If the file has either, or Windows line endings, or no newline after the last name, tidy it the same way first:
+
+```sh
+awk '{ gsub(/^[[:space:]]+|[[:space:]]+$/, "") } length' volunteers.txt | sha256sum
+```
+
+Otherwise names are compared byte for byte. Two lists that look alike can still differ, for example in capitals, in the spaces inside a name, or in whether `ë` is stored as one character or as `e` and an accent.
+
 ## As a library
 
 ```go
@@ -89,6 +108,7 @@ selected, err := lottery.Draw(10) // []string, in order of selection
 | `WriteTranscript(w, n)` | That working, printed as above |
 | `WriteTranscriptEligible(w, n, eligible)` | The working of `DrawEligible`, with those passed over marked |
 | `Key()` | The key string derived from the sources |
+| `ListFingerprint(names)` | A SHA-256 fingerprint of the list and its order, to confirm that two people have the same one |
 | `EntropyNeeded(n, p)` | Bits of entropy needed to select `n` of `p` fairly (section 3.3 of the RFC) |
 
 Selection is in order, and a longer draw begins with the shorter one: if a selected person is ineligible, the next is taken without disturbing those already chosen.

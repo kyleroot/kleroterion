@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `ListFingerprint`: a SHA-256 fingerprint of the published list and its order, so that two people can confirm they used the same one. The command prints it on a new line above the working; keys, selections and the working are unchanged.
+
 ## 0.1.0 - 2026-12-30
 
 The first release, and the first version with a Go module. The API differs from the 2016 code, which had no releases.
