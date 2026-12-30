@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -225,36 +226,105 @@ func TestLongerDrawExtendsShorterDraw(t *testing.T) {
 	})
 }
 
-// Property: DrawEligible returns the eligible names in selection order: the
-// full order with the ineligible struck out, cut to length.
+// Property: DrawEligible splits the working of a plain draw into the eligible
+// names, cut to length, and the ineligible ones that come before the last of
+// them.
 func TestDrawEligibleSkipsIneligibleNamesInOrder(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		names := genNames(t, 200)
-		sources := genSources(t)
 		ineligible := map[string]bool{}
 		for _, name := range names {
 			if rapid.IntRange(0, 3).Draw(t, "ineligible "+name) == 0 {
 				ineligible[name] = true
 			}
 		}
-		var want []string
-		for _, name := range draw(t, sources, names, len(names)) {
-			if !ineligible[name] {
-				want = append(want, name)
-			}
-		}
-		n := rapid.IntRange(0, len(want)).Draw(t, "n")
+		eligible := func(name string) bool { return !ineligible[name] }
+		n := rapid.IntRange(0, len(names)-len(ineligible)).Draw(t, "n")
 
-		lottery, _ := NewLottery(sources, names)
-		got, err := lottery.DrawEligible(n, func(name string) bool { return !ineligible[name] })
+		lottery, err := NewLottery(genSources(t), names)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got) != n || !reflect.DeepEqual(append([]string(nil), got...), append([]string(nil), want[:n]...)) {
-			t.Fatalf("DrawEligible(%d) = %v, want %v", n, got, want[:n])
+		all, err := lottery.Steps(len(names))
+		if err != nil {
+			t.Fatal(err)
 		}
-		if _, err := lottery.DrawEligible(len(want)+1, func(name string) bool { return !ineligible[name] }); err == nil {
-			t.Fatalf("DrawEligible(%d) with only %d eligible returned no error", len(want)+1, len(want))
+		var wantSelected, wantPassedOver []Step
+		for _, step := range all {
+			if len(wantSelected) == n {
+				break
+			}
+			if ineligible[step.Name] {
+				wantPassedOver = append(wantPassedOver, step)
+			} else {
+				wantSelected = append(wantSelected, step)
+			}
+		}
+
+		selected, passedOver, err := lottery.DrawEligible(n, eligible)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(selected, wantSelected) || !slices.Equal(passedOver, wantPassedOver) {
+			t.Fatalf("DrawEligible(%d) = %v, %v; want %v, %v", n, selected, passedOver, wantSelected, wantPassedOver)
+		}
+		if _, _, err := lottery.DrawEligible(len(names)-len(ineligible)+1, eligible); err == nil {
+			t.Fatalf("asking for one more than are eligible returned no error")
+		}
+	})
+}
+
+// Property: passing names over leaves the published working alone. The key
+// and table are those of a plain draw long enough to reach n eligible names,
+// but for the marks, which are on exactly the ineligible names.
+func TestPassingOverOnlyMarksTheTranscript(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		names := genNames(t, 100)
+		lottery, err := NewLottery(genSources(t), names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ineligible := map[string]bool{}
+		for _, name := range names {
+			if rapid.IntRange(0, 3).Draw(t, "ineligible "+name) == 0 {
+				ineligible[name] = true
+			}
+		}
+		eligible := func(name string) bool { return !ineligible[name] }
+		n := rapid.IntRange(0, len(names)-len(ineligible)).Draw(t, "n")
+
+		var out strings.Builder
+		if err := lottery.WriteTranscriptEligible(&out, n, eligible); err != nil {
+			t.Fatal(err)
+		}
+		table, _, _ := strings.Cut(out.String(), "\n\n")
+		rows := strings.Split(strings.TrimSuffix(table, "\n"), "\n")[3:]
+
+		var plain strings.Builder
+		if err := lottery.WriteTranscript(&plain, len(rows)); err != nil {
+			t.Fatal(err)
+		}
+		plainTable, _, _ := strings.Cut(plain.String(), "\n\n")
+		if got := strings.ReplaceAll(table, "  passed over", ""); strings.TrimSuffix(got, "\n") != strings.TrimSuffix(plainTable, "\n") {
+			t.Fatalf("without its marks the table is:\n%s\nwant:\n%s", got, plainTable)
+		}
+		steps, _ := lottery.Steps(len(rows))
+		found := 0
+		for i, row := range rows {
+			if strings.HasSuffix(row, "  passed over") != ineligible[steps[i].Name] {
+				t.Fatalf("row %q is for %q, ineligible: %v", row, steps[i].Name, ineligible[steps[i].Name])
+			}
+			if eligible(steps[i].Name) {
+				found++
+			}
+		}
+		if found != n || len(rows) > 0 && ineligible[steps[len(rows)-1].Name] {
+			t.Fatalf("the working reaches %d eligible names and should stop at number %d:\n%s", found, n, table)
+		}
+
+		out.Reset()
+		if err := lottery.WriteTranscriptEligible(&out, len(names)-len(ineligible)+1, eligible); err == nil || out.Len() != 0 {
+			t.Fatalf("asking for one more than are eligible: err = %v, wrote %q", err, out.String())
 		}
 	})
 }

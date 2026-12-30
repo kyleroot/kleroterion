@@ -20,7 +20,8 @@ The first version with a Go module. The API differs from the 2016 code, which ha
 
 - `Steps` and `WriteTranscript`: the working behind a selection, in the layout of the RFC's own example.
 - `Key`: the key string derived from the sources.
-- `DrawEligible`: selection that passes over ineligible names, as the RFC prescribes.
+- `DrawEligible`: selection that passes over ineligible names, as the RFC prescribes. It returns the working for each name selected and for each passed over.
 - `EntropyNeeded`: the bits of entropy a selection needs, computed exactly.
-- `cmd/kleroterion`, a command-line tool.
+- `WriteTranscriptEligible`: the working behind `DrawEligible`, with the names passed over marked.
+- `cmd/kleroterion`, a command-line tool. Its `-ineligible` flag passes over someone who cannot serve and takes the next in the order.
 - Tests against the RFC's full example, three published IETF NomCom selections, and the RFC's reference program; property tests and fuzzing.

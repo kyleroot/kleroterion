@@ -87,10 +87,26 @@ func TestRFCExampleDraw(t *testing.T) {
 // "Should one of the above turn out to be ineligible or decline to serve,
 // the next would be Sloth, number 22."
 func TestRFCExampleReplacement(t *testing.T) {
-	got, err := rfcLottery(t).DrawEligible(10, func(name string) bool { return name != "Charity" })
+	lottery := rfcLottery(t)
+	selected, passedOver, err := lottery.DrawEligible(10, func(name string) bool { return name != "Charity" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, step := range selected {
+		names = append(names, step.Name)
+	}
 	want := []string{"Lee", "Doc", "Mary", "Kasczynski", "Envy", "Sneazy", "Anger", "Chastity", "Pandora", "Sloth"}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("DrawEligible = %v, %v; want %v", got, err, want)
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("selected %v, want %v", names, want)
+	}
+	// Charity has the fourth turn, and everyone's working is as it was.
+	steps, _ := lottery.Steps(11)
+	if !reflect.DeepEqual(passedOver, steps[3:4]) || passedOver[0].Name != "Charity" {
+		t.Errorf("passed over %v, want %v", passedOver, steps[3:4])
+	}
+	if !reflect.DeepEqual(selected[:3], steps[:3]) || !reflect.DeepEqual(selected[3:], steps[4:]) {
+		t.Errorf("the working of those selected is %v, want that of %v without the fourth", selected, steps)
 	}
 }
 
@@ -202,10 +218,10 @@ func TestDrawSizes(t *testing.T) {
 	if got, err := lottery.Draw(3); err != nil || len(got) != 3 {
 		t.Errorf("Draw(3) = %v, %v; want all three", got, err)
 	}
-	if _, err := lottery.DrawEligible(2, func(name string) bool { return name == "b" }); !errors.Is(err, ErrDrawSize) {
+	if _, _, err := lottery.DrawEligible(2, func(name string) bool { return name == "b" }); !errors.Is(err, ErrDrawSize) {
 		t.Errorf("DrawEligible(2) with one eligible name: err = %v, want ErrDrawSize", err)
 	}
-	if _, err := lottery.DrawEligible(-1, func(string) bool { return true }); !errors.Is(err, ErrDrawSize) {
+	if _, _, err := lottery.DrawEligible(-1, func(string) bool { return true }); !errors.Is(err, ErrDrawSize) {
 		t.Errorf("DrawEligible(-1): err = %v, want ErrDrawSize", err)
 	}
 }
