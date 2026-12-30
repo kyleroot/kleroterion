@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // FuzzModulo checks the remainder against arbitrary-precision arithmetic.
@@ -38,6 +39,7 @@ func FuzzFormat(f *testing.F) {
 	f.Add("9319", "2, 5, 12, 8, 10")
 	f.Add("", "...")
 	f.Add("1e9 -3 +4 0x10", "٣ 1.5.2 ½")
+	f.Add("1 ２ 3", "4 and Ⅳ")
 	f.Add("007 0.50 .5 5.", "3 and 4; 123456789012345678901234567890")
 	f.Fuzz(func(t *testing.T, a, b string) {
 		key, err := format([]string{a, b})
@@ -53,6 +55,12 @@ func FuzzFormat(f *testing.F) {
 		}
 		if rest := strings.Trim(key, "0123456789./"); rest != "" {
 			t.Fatalf("format(%q, %q) = %q holds something other than digits, points and slashes", a, b, key)
+		}
+		// No digit or numeral was passed over.
+		for _, r := range a + b {
+			if unicode.IsNumber(r) && (r < '0' || r > '9') {
+				t.Fatalf("format(%q, %q) = %q: %#U was ignored", a, b, key, r)
+			}
 		}
 		// Both sources hold the same count of numbers as their fields hold points.
 		for i, source := range []string{a, b} {

@@ -17,7 +17,7 @@ kleroterion -names volunteers.txt -n 10 \
     -source "9319" -source "2, 5, 12, 8, 10" -source "9, 18, 26, 34, 41, 45"
 ```
 
-`volunteers.txt` holds the published list, one name to a line, in the published order. Each `-source` is one source of randomness, given as the numbers it produced. With the list and numbers of the RFC's own example, it prints:
+`volunteers.txt` holds the published list, one name to a line, in the published order. Each `-source` is one source of randomness, given as the numbers it produced. All three flags are required; `-n 0` selects nobody but still prints the key, to check how the sources are read. With the list and numbers of the RFC's own example, it prints:
 
 ```
 Pool of 25, selecting 10.
@@ -69,8 +69,8 @@ Selection is in order, and a longer draw begins with the shorter one: if a selec
 
 - Numbers are separated by spaces, commas or semicolons, and may be given in any order: the RFC sorts them, because the same lottery result is reported sometimes as drawn and sometimes in numeric order.
 - A number is a plain decimal: `12`, `0.5`, `3.25`. It may be of any length and is used exactly as written, apart from leading and trailing zeros. Nothing is rounded.
-- A word standing alone, as in `3 and 4`, is ignored.
-- Anything else that contains a digit or a point is refused: `-3`, `1e9`, `0x10`, `1.5.2`, `5%`. So is a source with no number in it. A selection is only verifiable if everyone derives the same key, so a typing mistake is reported and never guessed at.
+- A word standing alone, as in `3 and 4`, is ignored. That includes numbers written as words, such as `three` or `三`.
+- Anything else that contains a digit or a point is refused: `-3`, `1e9`, `0x10`, `1.5.2`, `5%`. So is any digit or numeral other than 0 to 9, such as a full-width `２`, `٣`, `½` or `Ⅳ`, and a source with no number in it. A selection is only verifiable if everyone derives the same key, so a typing mistake is reported and never guessed at.
 
 ## What it does not do
 

@@ -20,6 +20,7 @@ import (
 	"io"
 	"math/big"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -61,8 +62,10 @@ type Lottery struct {
 // and are used exactly as written apart from leading and trailing zeros.
 // Anything else that contains a digit or a point, such as "-3", "1e9",
 // "0x10" or "1.5.2", is refused with ErrInvalidSource, as is a source with
-// no number in it. A selection is only verifiable if everyone derives the
-// same key, so a typing mistake must not pass quietly.
+// no number in it. So are digits and numerals other than 0 to 9, such as a
+// full-width "２" or "½": any character for which unicode.IsNumber is true.
+// A selection is only verifiable if everyone derives the same key, so a
+// typing mistake must not pass quietly.
 //
 // The pool may hold at most MaxPoolSize names, none blank and none repeated;
 // otherwise the error is ErrInvalidPool.
@@ -281,6 +284,17 @@ func isSeparator(r rune) bool {
 	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ',' || r == ';'
 }
 
+// foreignNumeral returns the first digit or numeral in a token that is not
+// one of 0 to 9, such as a full-width "２", an Arabic-Indic "٣" or "½".
+func foreignNumeral(token string) (rune, bool) {
+	for _, r := range token {
+		if r > unicode.MaxASCII && unicode.IsNumber(r) {
+			return r, true
+		}
+	}
+	return 0, false
+}
+
 // format builds the key string of RFC 3797, section 4: the numbers of each
 // source in ascending order, each ending in a period, and each source
 // followed by a slash.
@@ -289,6 +303,10 @@ func format(sources []string) (string, error) {
 	for i, source := range sources {
 		var numbers []decimal
 		for _, token := range strings.FieldsFunc(source, isSeparator) {
+			if r, found := foreignNumeral(token); found {
+				// Named by code point too: a full-width "２" looks like "2".
+				return "", fmt.Errorf("%w: source %d (%q): %q is not a plain decimal number: %#U is not one of the digits 0 to 9", ErrInvalidSource, i+1, source, token, r)
+			}
 			if !strings.ContainsAny(token, "0123456789.") {
 				continue // a word standing alone, as in "3 and 4"
 			}
