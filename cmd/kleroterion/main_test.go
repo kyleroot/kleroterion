@@ -188,6 +188,9 @@ func TestMistakesAreReported(t *testing.T) {
 	}{
 		"no arguments":     {nil, "", 2, "Usage:"},
 		"no sources":       {[]string{"-names", "-", "-n", "1"}, "a\nb\n", 2, "Usage:"},
+		"no count":         {[]string{"-names", "-", "-source", "1"}, "a\nb\n", 2, "Usage:"},
+		"empty count":      {[]string{"-names", "-", "-n", "", "-source", "1"}, "a\nb\n", 2, "Usage:"},
+		"full-width digit": {[]string{"-names", "-", "-n", "1", "-source", "1 ２ 3"}, "a\nb\n", 1, "U+FF12"},
 		"stray argument":   {[]string{"-names", "-", "-n", "1", "-source", "1", "extra"}, "a\nb\n", 2, "Usage:"},
 		"bad source":       {[]string{"-names", "-", "-n", "1", "-source", "1e9"}, "a\nb\n", 1, "not a plain decimal number"},
 		"too many wanted":  {[]string{"-names", "-", "-n", "3", "-source", "1"}, "a\nb\n", 1, "cannot select 3 from a pool of 2"},
@@ -203,6 +206,18 @@ func TestMistakesAreReported(t *testing.T) {
 		if tc.status != 0 && strings.Contains(out.String(), "Key is") {
 			t.Errorf("%s: a transcript was printed despite the mistake", name)
 		}
+	}
+}
+
+// Asking for nobody is not a mistake: it shows the key and selects no one.
+func TestExplicitZeroShowsTheKeyAndSelectsNobody(t *testing.T) {
+	var out, errOut strings.Builder
+	status := run([]string{"-names", "-", "-n", "0", "-source", "3 1 2"}, strings.NewReader("a\nb\n"), &out, &errOut)
+	if status != 0 || errOut.Len() != 0 {
+		t.Fatalf("status %d, stderr %q", status, errOut.String())
+	}
+	if !strings.Contains(out.String(), "Key is:\n 1.2.3./\n") || strings.Contains(out.String(), "Selected") {
+		t.Errorf("want the key and no selection:\n%s", out.String())
 	}
 }
 

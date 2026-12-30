@@ -9,6 +9,7 @@ The first version with a Go module. The API differs from the 2016 code, which ha
 - **Wrong selections from large pools.** The remainder of each hash was computed in 16 bits and overflowed once more than 255 names were left to choose from.
 - **Numbers were rounded.** Sources were read as floating point and printed to six decimal places, so a number with more than six fractional digits, or a whole number beyond about sixteen digits, changed the key. Numbers are now kept exactly, at any length.
 - **Mistyped sources were accepted.** `1.5.2` was read as zero, and `-3`, `1e9` and `0x10` as other numbers. They are now refused.
+- **Digits other than 0 to 9 were skipped.** A token such as a full-width `２`, `٣` or `½` was ignored as if it were a word, so `1 ２ 3` gave the key `1.3./`. It is now refused with `ErrInvalidSource`. Sources written with the digits 0 to 9 give the same key as before.
 
 ### Changed
 
@@ -23,5 +24,5 @@ The first version with a Go module. The API differs from the 2016 code, which ha
 - `DrawEligible`: selection that passes over ineligible names, as the RFC prescribes. It returns the working for each name selected and for each passed over.
 - `EntropyNeeded`: the bits of entropy a selection needs, computed exactly.
 - `WriteTranscriptEligible`: the working behind `DrawEligible`, with the names passed over marked.
-- `cmd/kleroterion`, a command-line tool. Its `-ineligible` flag passes over someone who cannot serve and takes the next in the order.
+- `cmd/kleroterion`, a command-line tool. `-names`, `-n` and `-source` are all required, and leaving one out is a usage error with status 2. An explicit `-n 0` is accepted: it prints the key and selects nobody. `-ineligible` passes over someone who cannot serve and takes the next in the order.
 - Tests against the RFC's full example, three published IETF NomCom selections, and the RFC's reference program; property tests and fuzzing.

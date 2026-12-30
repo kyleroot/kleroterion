@@ -8,6 +8,9 @@
 // published order. Each -source is one source of randomness, given as the
 // numbers it produced; sources are used in the order given.
 //
+// Those three flags are required. -n 0 selects nobody but still prints the
+// key, which shows how the sources were read.
+//
 // If someone selected cannot serve, run it again with the same list and
 // sources and add -ineligible with their name, once for each such person:
 //
@@ -45,7 +48,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("kleroterion", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	namesPath := flags.String("names", "", "file with the published list, one name per line, or - for standard input")
-	n := flags.Int("n", 0, "how many names to select")
+	n := flags.Int("n", 0, "how many names to select; 0 shows the key and selects nobody")
 	var sources, ineligible stringList
 	flags.Var(&sources, "source", "one source of randomness, as its numbers, e.g. \"2, 5, 12, 8, 10\"; repeat for each source, in order")
 	flags.Var(&ineligible, "ineligible", "a `name` in the list to pass over, taking the next in the order; repeat for each person")
@@ -57,7 +60,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *namesPath == "" || len(sources) == 0 || flags.NArg() > 0 {
+	// A missing -n is a mistake, but -n 0 is a request like any other, so the
+	// two are told apart by whether the flag was given, not by its value.
+	nGiven := false
+	flags.Visit(func(f *flag.Flag) { nGiven = nGiven || f.Name == "n" })
+	if *namesPath == "" || !nGiven || len(sources) == 0 || flags.NArg() > 0 {
 		flags.Usage()
 		return 2
 	}

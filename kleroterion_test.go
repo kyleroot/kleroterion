@@ -141,6 +141,7 @@ func TestKeyFormatting(t *testing.T) {
 		{[]string{"2, 5, 12, 8, 10"}, "2.5.8.10.12./"},
 		{[]string{"10 9 8;7,6"}, "6.7.8.9.10./"},
 		{[]string{"3 and 4"}, "3.4./"},
+		{[]string{"3 et 4 où 5 – 6 и 7"}, "3.4.5.6.7./"},
 		// Leading and trailing zeros go; a zero whole part keeps one zero.
 		{[]string{"007", "0", "000"}, "7./0./0./"},
 		{[]string{"1.50", ".5", "5.", "0.250"}, "1.5/0.5/5./0.25/"},
@@ -165,6 +166,10 @@ func TestInvalidSourcesAreRefused(t *testing.T) {
 		{"1.5.2"}, {"9319", "."}, {"9319", "..."}, {"9319", ""}, {"9319", "none"}, {"7", "3, 4, 5.6.7"},
 		// Not plain decimals: these used to be read as other numbers.
 		{"-3"}, {"+4"}, {"1e9"}, {"0x10"}, {"5%"}, {"#7"}, {"1,000.5a"}, {"2-5-12"}, {"٣"}, {"½"},
+		// Digits and numerals other than 0 to 9, beside good numbers: these
+		// used to be skipped as if they were words.
+		{"1 ２ 3"}, {"1 ٣ 3"}, {"1 ५ 3"}, {"1 ½ 3"}, {"1 ² 3"}, {"1 Ⅳ 3"}, {"1 ② 3"}, {"1 〇 3"},
+		{"1 ２５ 3"}, {"1 ．５ 3"}, {"1 no２ 3"}, {"1 2５ 3"}, {"9319", "4 and ５"},
 	} {
 		lottery, err := NewLottery(sources, names)
 		if !errors.Is(err, ErrInvalidSource) || lottery != nil {
