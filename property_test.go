@@ -123,10 +123,10 @@ func TestKeyIgnoresOrderSeparatorsAndPadding(t *testing.T) {
 }
 
 // Property: a source is accepted exactly when it holds at least one number
-// and every token with a digit or a point in it is a plain decimal.
+// and every token with a digit, a numeral or a point in it is a plain decimal.
 func TestSourcesAreAcceptedExactlyWhenTheyAreNumbers(t *testing.T) {
 	good := []string{"7", "12", "0", "3.5", "5.", ".5", "007", "and", "or"}
-	bad := []string{"1.5.2", ".", "..", "4..2", "-3", "+4", "1e9", "0x10", "5%", "2-5"}
+	bad := []string{"1.5.2", ".", "..", "4..2", "-3", "+4", "1e9", "0x10", "5%", "2-5", "２", "٣", "½", "no２"}
 	rapid.Check(t, func(t *rapid.T) {
 		tokens := rapid.SliceOfN(rapid.SampledFrom(append(append([]string{}, good...), bad...)), 0, 6).Draw(t, "tokens")
 		separator := rapid.SampledFrom([]string{", ", " ", "; "}).Draw(t, "separator")
