@@ -96,6 +96,7 @@ Selection is in order, and a longer draw begins with the shorter one: if a selec
 ## How sources are read
 
 - Numbers are separated by spaces, commas or semicolons, and may be given in any order: the RFC sorts them, because the same lottery result is reported sometimes as drawn and sometimes in numeric order.
+- A comma always separates, so write large numbers without thousands separators: `90193202` is one number, but `90,193,202` is read as three, `90`, `193` and `202`, and gives a different key.
 - A number is a plain decimal: `12`, `0.5`, `3.25`. It may be of any length and is used exactly as written, apart from leading and trailing zeros. Nothing is rounded.
 - A word standing alone, as in `3 and 4`, is ignored. That includes numbers written as words, such as `three` or `三`.
 - Anything else that contains a digit or a point is refused: `-3`, `1e9`, `0x10`, `1.5.2`, `5%`. So is any digit or numeral other than 0 to 9, such as a full-width `２`, `٣`, `½` or `Ⅳ`, and a source with no number in it. A selection is only verifiable if everyone derives the same key, so a typing mistake is reported and never guessed at.
