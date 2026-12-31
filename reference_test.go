@@ -11,15 +11,16 @@ import (
 	"pgregory.net/rapid"
 )
 
-// referenceBinary is the program printed in RFC 3797, section 8, built by
-// hack/reference/build.sh. The comparisons below run only when the
-// KLEROTERION_REFERENCE environment variable points at it.
-func referenceBinary(t *testing.T) string {
+// referencePrograms returns the program printed in RFC 3797, section 8, built
+// by hack/reference/build.sh, and the same program with another hash in place
+// of MD5, which the script builds beside it. The comparisons below run only
+// when the KLEROTERION_REFERENCE environment variable points at the first.
+func referencePrograms(t *testing.T) map[Hash]string {
 	path := os.Getenv("KLEROTERION_REFERENCE")
 	if path == "" {
 		t.Skip("KLEROTERION_REFERENCE is not set; build the RFC's program with hack/reference/build.sh to compare against it")
 	}
-	return path
+	return map[Hash]string{MD5(): path, SHA256(): path + "-sha256"}
 }
 
 // runReference feeds the RFC's program a pool size, a number to select and
@@ -45,12 +46,12 @@ func runReference(t *rapid.T, binary string, pool, n int, lines []string) string
 
 // ours is this package's transcript, cut to the part the RFC's program
 // prints: the key and the table.
-func ours(t *rapid.T, sources []string, pool, n int) string {
+func ours(t *rapid.T, h Hash, sources []string, pool, n int) string {
 	names := make([]string, pool)
 	for i := range names {
 		names[i] = fmt.Sprintf("name-%d", i)
 	}
-	lottery, err := NewLottery(sources, names)
+	lottery, err := NewLottery(sources, names, WithHash(h))
 	if err != nil {
 		t.Fatalf("NewLottery(%q): %v", sources, err)
 	}
@@ -69,8 +70,9 @@ func ours(t *rapid.T, sources []string, pool, n int) string {
 // print the same key and the same table, line for line: the same hashes,
 // divisors and positions, for pools up to several thousand.
 func TestAgainstReferenceProgramWithIntegers(t *testing.T) {
-	binary := referenceBinary(t)
+	programs := referencePrograms(t)
 	rapid.Check(t, func(t *rapid.T) {
+		h := genHash(t)
 		pool := rapid.OneOf(rapid.IntRange(1, 60), rapid.IntRange(1, 5000)).Draw(t, "pool")
 		n := rapid.IntRange(1, min(pool, 120)).Draw(t, "n")
 		// The program reads at most 16 numbers a line and stops taking
@@ -84,9 +86,9 @@ func TestAgainstReferenceProgramWithIntegers(t *testing.T) {
 			return strings.Join(parts, " ")
 		}), 1, 6).Draw(t, "sources")
 
-		want := runReference(t, binary, pool, n, sources)
-		if got := ours(t, sources, pool, n); got != want {
-			t.Fatalf("pool %d, select %d, sources %q\nthis package:\n%s\nRFC program:\n%s", pool, n, sources, got, want)
+		want := runReference(t, programs[h], pool, n, sources)
+		if got := ours(t, h, sources, pool, n); got != want {
+			t.Fatalf("%v, pool %d, select %d, sources %q\nthis package:\n%s\nRFC program:\n%s", h, pool, n, sources, got, want)
 		}
 	})
 }
@@ -97,8 +99,9 @@ func TestAgainstReferenceProgramWithIntegers(t *testing.T) {
 // source's values; hack/reference/build.sh corrects that, and this checks
 // that the corrected program and this package then agree.
 func TestAgainstReferenceProgramWithFractions(t *testing.T) {
-	binary := referenceBinary(t)
+	programs := referencePrograms(t)
 	rapid.Check(t, func(t *rapid.T) {
+		h := genHash(t)
 		pool := rapid.IntRange(1, 2000).Draw(t, "pool")
 		n := rapid.IntRange(1, min(pool, 60)).Draw(t, "n")
 		sources := rapid.SliceOfN(rapid.Custom(func(t *rapid.T) string {
@@ -120,9 +123,9 @@ func TestAgainstReferenceProgramWithFractions(t *testing.T) {
 		for i, source := range sources {
 			lines[i] = "float " + source
 		}
-		want := runReference(t, binary, pool, n, lines)
-		if got := ours(t, sources, pool, n); got != want {
-			t.Fatalf("pool %d, select %d, sources %q\nthis package:\n%s\nRFC program:\n%s", pool, n, sources, got, want)
+		want := runReference(t, programs[h], pool, n, lines)
+		if got := ours(t, h, sources, pool, n); got != want {
+			t.Fatalf("%v, pool %d, select %d, sources %q\nthis package:\n%s\nRFC program:\n%s", h, pool, n, sources, got, want)
 		}
 	})
 }

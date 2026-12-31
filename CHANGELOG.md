@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- `Step.Hash` is a `[]byte`, as long as the hash used, where it was a `[16]byte`. Two `Step` values can no longer be compared with `==`.
+- `NewLottery` takes options after the names. Calls without them work as before.
+
 ### Fixed
 
 - **A wrong warning about large draws.** When a selection needed more than 128 bits of entropy, the command said that not every selection could come up. The size of an MD5 hash limits one hash, not the whole draw: the key is hashed again for each name. The warning is gone. No selection changes.
@@ -12,6 +17,8 @@
 
 ### Added
 
+- SHA-256 as an alternative to MD5, which stays the default: `WithHash(SHA256())` for `NewLottery`, and `-hash sha256` for the command. The hash is used as RFC 3797 uses MD5, and the table names it. Keys, selections and output with MD5 are unchanged.
+- `Hash`, `MD5`, `SHA256`, `ParseHash`, `ErrInvalidHash`, and `Lottery.Hash`, which returns the hash in use.
 - `ListFingerprint`: a SHA-256 fingerprint of the published list and its order, so that two people can confirm they used the same one. The command prints it on a new line above the working; keys, selections and the working are unchanged.
 
 ## 0.1.0 - 2026-12-30

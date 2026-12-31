@@ -19,6 +19,10 @@
 #
 #   Neither is in the RFC's errata as of 2026-11-30.
 #
+# It also builds OUTPUT-sha256: the same program with SHA-256 in place of MD5,
+# to compare this package's SHA-256 with. Only what depends on the size and
+# name of the hash is changed.
+#
 # Usage: build.sh OUTPUT [RFC_TEXT]
 # Needs: a C compiler, OpenSSL headers (libssl-dev), and curl unless RFC_TEXT
 # is given.
@@ -100,3 +104,41 @@ char *gets(char *);
 H
 
 ${CC:-cc} -std=gnu89 -w -I"$work" -o "$out" "$work/reference.c" -lcrypto -lm
+
+# The same program with SHA-256. Its 32 bytes need room, a longer loop in the
+# remainder, and a wider table.
+sed \
+  -e 's/uc16\[16\]/uc16[32]/' \
+  -e 's/dividend\[16\]/dividend[32]/' \
+  -e 's/kruft = 0; i < 16; ++i/kruft = 0; i < 32; ++i/' \
+  -e 's/index        hex value of MD5        div/index                      hex value of SHA-256                      div/' \
+  -e 's/^\( *\)"\(%02X\)\{16\}  "$/\1"%s  "/' \
+  -e 's/^\( *usel+1, \)uc16\[0\].*/\1kleroterion_hex ( uc16 ),/' \
+  -e '/^ *uc16\[7\],/d' \
+  -e 's/^\( *\)uc16\[14\],uc16\[15\], /\1/' \
+  "$work/reference.c" > "$work/reference-sha256.c"
+[ "$(grep -c 'uc16\[32\]\|dividend\[32\]\|i < 32\|of SHA-256\|"%s  "\|kleroterion_hex' "$work/reference-sha256.c")" = 7 ] ||
+  { echo "the places that depend on the hash were not found once each" >&2; exit 1; }
+cat >> "$work/reference-sha256.c" <<'C'
+
+/* Added by hack/reference/build.sh, not part of RFC 3797. */
+char *kleroterion_hex ( unsigned char *hash )
+{
+    static char text[65];
+    int i;
+    for ( i = 0; i < 32; ++i )
+        sprintf ( text + 2 * i, "%02X", hash[i] );
+    return text;
+}
+C
+cat > "$work/MD5.h" <<'H'
+#include <openssl/sha.h>
+#define MD5_CTX SHA256_CTX
+#define MD5Init SHA256_Init
+#define MD5Update SHA256_Update
+#define MD5Final SHA256_Final
+char *gets(char *);
+char *kleroterion_hex ( unsigned char * );
+H
+
+${CC:-cc} -std=gnu89 -w -I"$work" -o "$out-sha256" "$work/reference-sha256.c" -lcrypto -lm

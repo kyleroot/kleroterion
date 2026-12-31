@@ -20,6 +20,10 @@
 // is taken. Leave the names file as published: removing a name from it would
 // change the whole selection.
 //
+// The hash is MD5, as RFC 3797 specifies. -hash sha256 uses SHA-256 in its
+// place, which gives a different selection: announce it with the list and the
+// sources, before the numbers are known.
+//
 // The list's fingerprint is printed before the working. Two people who get
 // the same fingerprint used the same names in the same order.
 package main
@@ -55,8 +59,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var sources, ineligible stringList
 	flags.Var(&sources, "source", "one source of randomness, as its numbers, e.g. \"2, 5, 12, 8, 10\"; repeat for each source, in order")
 	flags.Var(&ineligible, "ineligible", "a `name` in the list to pass over, taking the next in the order; repeat for each person")
+	var hash kleroterion.Hash // MD5 unless -hash says otherwise
+	flags.Func("hash", "the `hash` to use: md5, as RFC 3797 specifies, or sha256 (default md5)", func(name string) (err error) {
+		hash, err = kleroterion.ParseHash(name)
+		return err
+	})
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: kleroterion -names FILE -n COUNT -source NUMBERS [-source NUMBERS ...] [-ineligible NAME ...]")
+		fmt.Fprintln(stderr, "Usage: kleroterion -names FILE -n COUNT -source NUMBERS [-source NUMBERS ...] [-ineligible NAME ...] [-hash md5|sha256]")
 		fmt.Fprintln(stderr, "Selects COUNT names from FILE as RFC 3797 specifies, and prints the working.")
 		flags.PrintDefaults()
 	}
@@ -77,7 +86,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "kleroterion:", err)
 		return 1
 	}
-	lottery, err := kleroterion.NewLottery(sources, names)
+	lottery, err := kleroterion.NewLottery(sources, names, kleroterion.WithHash(hash))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
