@@ -19,6 +19,9 @@
 // They are passed over, marked so in the working, and the next in the order
 // is taken. Leave the names file as published: removing a name from it would
 // change the whole selection.
+//
+// The list's fingerprint is printed before the working. Two people who get
+// the same fingerprint used the same names in the same order.
 package main
 
 import (
@@ -96,8 +99,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	fingerprint, err := kleroterion.ListFingerprint(names)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 
 	fmt.Fprintf(stdout, "Pool of %d, selecting %d.\n", lottery.Size(), *n)
+	fmt.Fprintf(stdout, "List fingerprint (SHA-256): %s\n", fingerprint)
 	fmt.Fprintf(stdout, "%d bits of entropy needed.\n", bits)
 	if bits > kleroterion.MaxBitsEntropy {
 		fmt.Fprintf(stdout, "Note: that is more than the %d bits the procedure can use, so not every possible selection can come up.\n", kleroterion.MaxBitsEntropy)

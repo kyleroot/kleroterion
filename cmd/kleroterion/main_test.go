@@ -42,6 +42,7 @@ func TestRFCExample(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Pool of 25, selecting 10.\n",
+		"List fingerprint (SHA-256): 1b58e51b4163894cf0ee5ee43c5203d7b3e9c61593040442f032c5aeddcf0150\n",
 		"22 bits of entropy needed.\n",
 		"Key is:\n 9319./2.5.8.10.12./9.18.26.34.41.45./\n",
 		" 1  990DD0A5692A029A98B5E01AA28F3459  25  -> 17 <-\n",
@@ -59,6 +60,7 @@ var rfcArgs = []string{"-names", "-", "-n", "10", "-source", "9319", "-source", 
 
 // The whole output without -ineligible, byte for byte.
 const rfcOutput = `Pool of 25, selecting 10.
+List fingerprint (SHA-256): 1b58e51b4163894cf0ee5ee43c5203d7b3e9c61593040442f032c5aeddcf0150
 22 bits of entropy needed.
 
 Key is:
@@ -91,6 +93,7 @@ Selected, in order:
 // The same example with Charity, selected fourth, unable to serve. Every line
 // of the table up to the tenth is as before, and an eleventh is added.
 const rfcReplacementOutput = `Pool of 25, selecting 10.
+List fingerprint (SHA-256): 1b58e51b4163894cf0ee5ee43c5203d7b3e9c61593040442f032c5aeddcf0150
 22 bits of entropy needed.
 
 Key is:
