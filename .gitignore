@@ -4,3 +4,5 @@
 /bin/
 # Failing inputs saved by rapid
 testdata/rapid/
+# Python bytecode from verify/ tests
+__pycache__/

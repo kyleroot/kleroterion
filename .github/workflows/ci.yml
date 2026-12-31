@@ -50,6 +50,18 @@ jobs:
         env:
           KLEROTERION_REFERENCE: ${{ runner.temp }}/rfc3797
 
+  verify:
+    name: independent verifier
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: python3 -m unittest discover -s verify -p '*_test.py' -v
+      - run: go test . -run Verifier -rapid.checks=300 -v
+      - run: go test ./cmd/kleroterion -run Verifier -v
+
   fuzz:
     runs-on: ubuntu-latest
     steps:

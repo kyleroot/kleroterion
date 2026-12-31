@@ -17,6 +17,7 @@
 
 ### Added
 
+- `verify/verify.py`: a standalone, dependency-free Python 3 verifier that checks published transcripts (CLI or `WriteTranscript`, MD5 or SHA-256, with optional `--fingerprint` and `--ineligible`) or recomputes draws independently, plus standalone Python tests (`verify/verify_test.py`) and Go differential tests up to `MaxPoolSize`.
 - SHA-256 as an alternative to MD5, which stays the default: `WithHash(SHA256())` for `NewLottery`, and `-hash sha256` for the command. The hash is used as RFC 3797 uses MD5, and the table names it. Keys, selections and output with MD5 are unchanged.
 - `Hash`, `MD5`, `SHA256`, `ParseHash`, `ErrInvalidHash`, and `Lottery.Hash`, which returns the hash in use.
 - `ListFingerprint`: a SHA-256 fingerprint of the published list and its order, so that two people can confirm they used the same one. The command prints it on a new line above the working; keys, selections and the working are unchanged.
