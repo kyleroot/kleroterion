@@ -86,6 +86,26 @@ awk '{ gsub(/^[[:space:]]+|[[:space:]]+$/, "") } length' volunteers.txt | sha256
 
 Otherwise names are compared byte for byte. Two lists that look alike can still differ, for example in capitals, in the spaces inside a name, or in whether `ë` is stored as one character or as `e` and an accent.
 
+### Using SHA-256 instead of MD5
+
+RFC 3797 specifies MD5, and that is what is used unless you ask for something else. It also says that a stronger hash can be used if desired. `-hash sha256` uses SHA-256, and the table then says so:
+
+```
+index                      hex value of SHA-256                      div  selected
+```
+
+A different hash gives a different selection. **Announce the hash along with the list and the sources, before the numbers are known**; otherwise whoever runs the draw has two results to choose from. If nothing was announced, it is MD5.
+
+The key is the same for both, so it does not show which hash was used. The table does.
+
+SHA-256 is no fairer than MD5 here: everything hashed is public, and what protects a draw is that nobody controls the sources. It is there for those who cannot use MD5, or would rather not have to explain it. Other RFC 3797 programs may offer only MD5, so check that others can verify your draw.
+
+Any row can be checked without this program. The hash is taken of the key with the row's number, counting from 0, before and after it as two big-endian bytes: `\0\0` for the first row, `\0\1` for the second.
+
+```sh
+printf '\0\0%s\0\0' '9319./2.5.8.10.12./9.18.26.34.41.45./' | sha256sum    # row 1; md5sum for MD5
+```
+
 ## As a library
 
 ```go
@@ -102,6 +122,8 @@ selected, err := lottery.Draw(10) // []string, in order of selection
 
 | | |
 |---|---|
+| `NewLottery(sources, names, WithHash(SHA256()))` | A lottery that uses SHA-256 in place of MD5 |
+| `Hash()` | The hash the lottery uses |
 | `Draw(n)` | The `n` names selected, in order |
 | `DrawEligible(n, eligible)` | The working for the first `n` whom `eligible` accepts and, separately, for those passed over, as the RFC prescribes when someone selected cannot serve |
 | `Steps(n)` | The working for each selection: hash, divisor, position in the list |
@@ -124,7 +146,7 @@ Selection is in order, and a longer draw begins with the shorter one: if a selec
 ## What it does not do
 
 - It does not gather the random numbers, or judge how much entropy your sources hold. Section 3 of the RFC explains how to choose them. `EntropyNeeded` tells you how much you need.
-- MD5, which the RFC specifies, is used here to mix public numbers, not to protect anything. Its 128 bits do not limit the entropy a selection can use, because the whole key is hashed again for each name.
+- The hash, MD5 or SHA-256, is used to mix public numbers, not to protect anything. Its size does not limit the entropy a selection can use, because the whole key is hashed again for each name.
 - Pools of up to 65,535 names.
 - Alphanumeric sources, which the RFC strongly advises against, are not supported.
 
@@ -132,7 +154,8 @@ Selection is in order, and a longer draw begins with the shorter one: if a selec
 
 - **The RFC's worked example**, all sixteen rows of its table.
 - **Real selections.** Three IETF Nominations Committee draws, as announced by their chairs (2004, 2012 and 2013), are reproduced exactly: key, hashes and positions.
-- **The RFC's own program.** The C program printed in the RFC can be built with `hack/reference/build.sh`, and the tests then compare this package's output with its output, line for line, on thousands of generated cases. See below for two corrections made to that program.
+- **A published SHA-256 example**, all fifteen rows. It is the worked example of [draft-eastlake-rfc3797bis-06](https://www.ietf.org/archive/id/draft-eastlake-rfc3797bis-06.txt), an expired proposal to replace the RFC. The draft's text describes HMAC-SHA-256, which this package does not offer, but the values in its example are plain SHA-256, used as the RFC uses MD5.
+- **The RFC's own program.** The C program printed in the RFC can be built with `hack/reference/build.sh`, and the tests then compare this package's output with its output, line for line, on thousands of generated cases. The script also builds it with SHA-256 in place of MD5, and that is compared in the same way. See below for two corrections made to that program.
 - **Properties**, with [rapid](https://pgregory.net/rapid): the key holds exactly the numbers given, in order, checked against exact rational arithmetic; a draw selects distinct members of the pool; drawing everything is a permutation; a longer draw extends a shorter one; the working in each step is consistent; the entropy figure is exact.
 - **Fuzzing** of the number parser, the remainder and the draw.
 

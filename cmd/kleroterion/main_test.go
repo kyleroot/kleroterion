@@ -172,6 +172,34 @@ func TestIneligibleMistakesPrintNoResult(t *testing.T) {
 	}
 }
 
+// -hash md5 is the default. SHA-256 keeps the key and the list, and says in
+// the table that it was used.
+func TestHash(t *testing.T) {
+	output := func(extra ...string) string {
+		var out, errOut strings.Builder
+		args := append(append([]string(nil), rfcArgs...), extra...)
+		if status := run(args, strings.NewReader(rfcNames), &out, &errOut); status != 0 || errOut.Len() != 0 {
+			t.Fatalf("%q: status %d, stderr %q", extra, status, errOut.String())
+		}
+		return out.String()
+	}
+	if got := output("-hash", "md5"); got != rfcOutput {
+		t.Errorf("-hash md5 printed:\n%s\nwant:\n%s", got, rfcOutput)
+	}
+	got := output("-hash", "sha256")
+	before, _, _ := strings.Cut(rfcOutput, "index")
+	if !strings.HasPrefix(got, before) {
+		t.Errorf("-hash sha256 changes what comes before the table:\n%s", got)
+	}
+	if !strings.Contains(got, " hex value of SHA-256 ") || strings.Contains(got, "MD5") {
+		t.Errorf("the table does not say that SHA-256 was used:\n%s", got)
+	}
+	// From: printf '\0\09319./2.5.8.10.12./9.18.26.34.41.45./\0\0' | sha256sum
+	if first := " 1  2C387B04B3EC92A0E1361C2B44A552E020B918EA986A808E8392C70BC337D90F  25  -> "; !strings.Contains(got, first) {
+		t.Errorf("output lacks %q:\n%s", first, got)
+	}
+}
+
 func TestBlankLinesAndSpacesInTheNamesAreIgnored(t *testing.T) {
 	var plain, spaced strings.Builder
 	args := []string{"-names", "-", "-n", "2", "-source", "7 8 9"}
@@ -194,6 +222,8 @@ func TestMistakesAreReported(t *testing.T) {
 		"no count":         {[]string{"-names", "-", "-source", "1"}, "a\nb\n", 2, "Usage:"},
 		"empty count":      {[]string{"-names", "-", "-n", "", "-source", "1"}, "a\nb\n", 2, "Usage:"},
 		"full-width digit": {[]string{"-names", "-", "-n", "1", "-source", "1 ２ 3"}, "a\nb\n", 1, "U+FF12"},
+		"unknown hash":     {[]string{"-names", "-", "-n", "1", "-source", "1", "-hash", "sha1"}, "a\nb\n", 2, `"sha1" is not one of md5, sha256`},
+		"empty hash":       {[]string{"-names", "-", "-n", "1", "-source", "1", "-hash", ""}, "a\nb\n", 2, "invalid hash"},
 		"stray argument":   {[]string{"-names", "-", "-n", "1", "-source", "1", "extra"}, "a\nb\n", 2, "Usage:"},
 		"bad source":       {[]string{"-names", "-", "-n", "1", "-source", "1e9"}, "a\nb\n", 1, "not a plain decimal number"},
 		"too many wanted":  {[]string{"-names", "-", "-n", "3", "-source", "1"}, "a\nb\n", 1, "cannot select 3 from a pool of 2"},

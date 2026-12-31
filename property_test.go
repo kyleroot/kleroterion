@@ -1,6 +1,7 @@
 package kleroterion
 
 import (
+	"bytes"
 	"fmt"
 	"math/big"
 	"reflect"
@@ -43,8 +44,13 @@ func genSources(t *rapid.T) []string {
 	}), 1, 4).Draw(t, "sources")
 }
 
-func draw(t *rapid.T, sources, names []string, n int) []string {
-	lottery, err := NewLottery(sources, names)
+// genHash draws one of the hashes on offer.
+func genHash(t *rapid.T) Hash {
+	return rapid.SampledFrom(hashes).Draw(t, "hash")
+}
+
+func draw(t *rapid.T, h Hash, sources, names []string, n int) []string {
+	lottery, err := NewLottery(sources, names, WithHash(h))
 	if err != nil {
 		t.Fatalf("NewLottery(%q): %v", sources, err)
 	}
@@ -151,14 +157,14 @@ func TestSourcesAreAcceptedExactlyWhenTheyAreNumbers(t *testing.T) {
 }
 
 // Property: modulo agrees with arbitrary-precision arithmetic for every
-// 128-bit dividend and every non-zero 16-bit divisor.
+// dividend the size of a hash and every non-zero 16-bit divisor.
 func TestModuloMatchesBigArithmetic(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		var dividend [16]byte
-		copy(dividend[:], rapid.SliceOfN(rapid.Byte(), 16, 16).Draw(t, "dividend"))
+		size := genHash(t).get().new().Size()
+		dividend := rapid.SliceOfN(rapid.Byte(), size, size).Draw(t, "dividend")
 		divisor := rapid.Uint16Range(1, 65535).Draw(t, "divisor")
 
-		want := new(big.Int).Mod(new(big.Int).SetBytes(dividend[:]), big.NewInt(int64(divisor)))
+		want := new(big.Int).Mod(new(big.Int).SetBytes(dividend), big.NewInt(int64(divisor)))
 		got, err := modulo(divisor, dividend)
 		if err != nil || int64(got) != want.Int64() {
 			t.Fatalf("modulo(%d, %x) = %d, %v; want %s", divisor, dividend, got, err, want)
@@ -170,11 +176,12 @@ func TestModuloMatchesBigArithmetic(t *testing.T) {
 // again gives the same answer.
 func TestDrawSelectsDistinctNamesRepeatably(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
+		h := genHash(t)
 		names := genNames(t, 400)
 		sources := genSources(t)
 		n := rapid.IntRange(0, len(names)).Draw(t, "n")
 
-		first := draw(t, sources, names, n)
+		first := draw(t, h, sources, names, n)
 		if len(first) != n {
 			t.Fatalf("Draw(%d) selected %d names", n, len(first))
 		}
@@ -189,7 +196,7 @@ func TestDrawSelectsDistinctNamesRepeatably(t *testing.T) {
 			}
 			seen[name] = true
 		}
-		if second := draw(t, sources, names, n); !reflect.DeepEqual(first, second) {
+		if second := draw(t, h, sources, names, n); !reflect.DeepEqual(first, second) {
 			t.Fatal("the same draw gave two different selections")
 		}
 	})
@@ -198,8 +205,9 @@ func TestDrawSelectsDistinctNamesRepeatably(t *testing.T) {
 // Property: drawing the whole pool yields every name exactly once.
 func TestDrawingEverythingIsAPermutation(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
+		h := genHash(t)
 		names := genNames(t, 300)
-		all := draw(t, genSources(t), names, len(names))
+		all := draw(t, h, genSources(t), names, len(names))
 		sorted := append([]string(nil), all...)
 		sort.Strings(sorted)
 		want := append([]string(nil), names...)
@@ -215,16 +223,20 @@ func TestDrawingEverythingIsAPermutation(t *testing.T) {
 // name is taken without disturbing the names already chosen.
 func TestLongerDrawExtendsShorterDraw(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
+		h := genHash(t)
 		names := genNames(t, 300)
 		sources := genSources(t)
 		long := rapid.IntRange(0, len(names)).Draw(t, "long")
 		short := rapid.IntRange(0, long).Draw(t, "short")
-		longDraw, shortDraw := draw(t, sources, names, long), draw(t, sources, names, short)
+		longDraw, shortDraw := draw(t, h, sources, names, long), draw(t, h, sources, names, short)
 		if !reflect.DeepEqual(longDraw[:short], shortDraw) {
 			t.Fatalf("a draw of %d does not begin with the draw of %d", long, short)
 		}
 	})
 }
+
+// sameStep reports whether two steps show the same working.
+func sameStep(a, b Step) bool { return reflect.DeepEqual(a, b) }
 
 // Property: DrawEligible splits the working of a plain draw into the eligible
 // names, cut to length, and the ineligible ones that come before the last of
@@ -241,7 +253,7 @@ func TestDrawEligibleSkipsIneligibleNamesInOrder(t *testing.T) {
 		eligible := func(name string) bool { return !ineligible[name] }
 		n := rapid.IntRange(0, len(names)-len(ineligible)).Draw(t, "n")
 
-		lottery, err := NewLottery(genSources(t), names)
+		lottery, err := NewLottery(genSources(t), names, WithHash(genHash(t)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -265,7 +277,7 @@ func TestDrawEligibleSkipsIneligibleNamesInOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(selected, wantSelected) || !slices.Equal(passedOver, wantPassedOver) {
+		if !slices.EqualFunc(selected, wantSelected, sameStep) || !slices.EqualFunc(passedOver, wantPassedOver, sameStep) {
 			t.Fatalf("DrawEligible(%d) = %v, %v; want %v, %v", n, selected, passedOver, wantSelected, wantPassedOver)
 		}
 		if _, _, err := lottery.DrawEligible(len(names)-len(ineligible)+1, eligible); err == nil {
@@ -280,7 +292,7 @@ func TestDrawEligibleSkipsIneligibleNamesInOrder(t *testing.T) {
 func TestPassingOverOnlyMarksTheTranscript(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		names := genNames(t, 100)
-		lottery, err := NewLottery(genSources(t), names)
+		lottery, err := NewLottery(genSources(t), names, WithHash(genHash(t)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -337,7 +349,7 @@ func TestStepsShowConsistentWorking(t *testing.T) {
 		names := genNames(t, 200)
 		sources := genSources(t)
 		n := rapid.IntRange(0, len(names)).Draw(t, "n")
-		lottery, err := NewLottery(sources, names)
+		lottery, err := NewLottery(sources, names, WithHash(genHash(t)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -346,7 +358,7 @@ func TestStepsShowConsistentWorking(t *testing.T) {
 			t.Fatalf("Steps(%d) = %d steps, %v", n, len(steps), err)
 		}
 		for i, s := range steps {
-			if s.Index != i+1 || s.Remaining != len(names)-i || s.Hash != hash(lottery.Key(), i) {
+			if s.Index != i+1 || s.Remaining != len(names)-i || !bytes.Equal(s.Hash, lottery.Hash().sum(message(lottery.Key(), i))) {
 				t.Fatalf("step %d has index %d, remaining %d or the wrong hash", i+1, s.Index, s.Remaining)
 			}
 			if s.Position < 1 || s.Position > len(names) || names[s.Position-1] != s.Name {

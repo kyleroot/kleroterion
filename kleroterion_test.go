@@ -66,7 +66,7 @@ func TestRFCExampleSteps(t *testing.T) {
 	}
 	for i, want := range rfcTable {
 		got := steps[i]
-		if got.Index != i+1 || strings.ToUpper(hex.EncodeToString(got.Hash[:])) != want.hash || got.Remaining != want.div || got.Position != want.pos {
+		if got.Index != i+1 || strings.ToUpper(hex.EncodeToString(got.Hash)) != want.hash || got.Remaining != want.div || got.Position != want.pos {
 			t.Errorf("step %d = index %d, hash %X, div %d, position %d; want hash %s, div %d, position %d",
 				i+1, got.Index, got.Hash, got.Remaining, got.Position, want.hash, want.div, want.pos)
 		}
@@ -279,15 +279,15 @@ func TestModulo(t *testing.T) {
 		// A divisor above 255 used to overflow a 16-bit running remainder.
 		{"FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", 65535, 0},
 		{"FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", 1000, 455},
+		// 32 bytes: the first row of the SHA-256 example.
+		{"7E048D51CCE2AAF51C7758F8EB11997692D09A0C96F8E67319F240C76FC4C92D", 31, 3},
 	} {
-		var dividend [16]byte
-		raw, _ := hex.DecodeString(tc.dividend)
-		copy(dividend[:], raw)
+		dividend, _ := hex.DecodeString(tc.dividend)
 		if got, err := modulo(tc.divisor, dividend); err != nil || got != tc.want {
 			t.Errorf("modulo(%d, %s) = %d, %v; want %d", tc.divisor, tc.dividend, got, err, tc.want)
 		}
 	}
-	if _, err := modulo(0, [16]byte{1}); err == nil {
+	if _, err := modulo(0, []byte{1}); err == nil {
 		t.Error("modulo by zero returned no error")
 	}
 }

@@ -121,7 +121,7 @@ func TestPublishedNomComSelections(t *testing.T) {
 			}
 			for i, want := range nomcom.rows {
 				got := steps[i]
-				gotHash := strings.ToUpper(hex.EncodeToString(got.Hash[:]))
+				gotHash := strings.ToUpper(hex.EncodeToString(got.Hash))
 				if gotHash != want.hash || got.Remaining != want.div || got.Position != want.pos {
 					t.Errorf("selection %d = hash %s, div %d, position %d; announced as hash %s, div %d, position %d (%s)",
 						i+1, gotHash, got.Remaining, got.Position, want.hash, want.div, want.pos, nomcom.url)

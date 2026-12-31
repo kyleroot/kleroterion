@@ -10,10 +10,11 @@
 // gives the selection, Steps gives the working behind it, and
 // WriteTranscript prints that working in the layout the RFC uses, so that
 // anyone can check it.
+//
+// The RFC specifies MD5, which is the default. WithHash uses SHA-256 instead.
 package kleroterion
 
 import (
-	"crypto/md5" //nolint:gosec // RFC 3797 specifies MD5. It mixes public inputs here; nothing secret depends on it.
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -46,6 +47,21 @@ var (
 type Lottery struct {
 	names []string
 	key   string
+	settings
+}
+
+// settings are what the options of NewLottery set.
+type settings struct {
+	hash Hash
+}
+
+// Option is an optional setting of a Lottery, for NewLottery. A nil Option
+// sets nothing.
+type Option func(*settings)
+
+// WithHash makes a Lottery use h in place of MD5.
+func WithHash(h Hash) Option {
+	return func(s *settings) { s.hash = h }
 }
 
 // NewLottery creates a Lottery over names, in the order published, keyed by
@@ -68,7 +84,9 @@ type Lottery struct {
 //
 // The pool may hold at most MaxPoolSize names, none blank and none repeated;
 // otherwise the error is ErrInvalidPool.
-func NewLottery(sources []string, names []string) (*Lottery, error) {
+//
+// The hash is MD5, as the RFC specifies, unless WithHash gives another.
+func NewLottery(sources []string, names []string, options ...Option) (*Lottery, error) {
 	if len(sources) == 0 {
 		return nil, fmt.Errorf("%w: no sources given", ErrInvalidSource)
 	}
@@ -89,7 +107,13 @@ func NewLottery(sources []string, names []string) (*Lottery, error) {
 		}
 		seen[name] = i + 1
 	}
-	return &Lottery{names: append([]string(nil), names...), key: key}, nil
+	lottery := &Lottery{names: append([]string(nil), names...), key: key}
+	for _, option := range options {
+		if option != nil {
+			option(&lottery.settings)
+		}
+	}
+	return lottery, nil
 }
 
 // Key returns the key string derived from the random sources, as in section
@@ -97,6 +121,12 @@ func NewLottery(sources []string, names []string) (*Lottery, error) {
 // Publishing it lets others confirm they read the sources the same way.
 func (l *Lottery) Key() string {
 	return l.key
+}
+
+// Hash returns the hash the Lottery uses. The key does not depend on it, so two
+// people with the same key must also have the same hash to agree.
+func (l *Lottery) Hash() Hash {
+	return l.hash
 }
 
 // Size returns the number of names in the pool.
@@ -109,8 +139,9 @@ type Step struct {
 	// Index is the turn in the order of selection, counting from 1. A name
 	// passed over uses up its turn.
 	Index int
-	// Hash is the MD5 value derived for this selection.
-	Hash [md5.Size]byte
+	// Hash is the hash value derived for this selection: 16 bytes for MD5,
+	// 32 for SHA-256.
+	Hash []byte
 	// Remaining is how many names were still unselected: the divisor.
 	Remaining int
 	// Position is the selected name's place in the published list,
@@ -141,7 +172,7 @@ func (l *Lottery) walk(n int, eligible func(name string) bool) (selected, passed
 	taken := make([]bool, len(l.names))
 	selected = make([]Step, 0, n)
 	for i, remaining := 0, len(l.names); len(selected) < n && remaining > 0; i, remaining = i+1, remaining-1 {
-		sum := hash(l.key, i)
+		sum := l.hash.sum(message(l.key, i))
 		skip, err := modulo(uint16(remaining), sum)
 		if err != nil {
 			return nil, nil, err
@@ -232,7 +263,7 @@ func (l *Lottery) WriteTranscriptEligible(w io.Writer, n int, eligible func(name
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Key is:\n %s\n", l.key)
-	b.WriteString("index        hex value of MD5        div  selected\n")
+	b.WriteString(l.hash.tableHeading())
 	row := func(s Step, mark string) {
 		fmt.Fprintf(&b, "%2d  %X  %2d  -> %2d <-%s\n", s.Index, s.Hash, s.Remaining, s.Position, mark)
 	}
@@ -267,7 +298,7 @@ func (l *Lottery) WriteTranscriptEligible(w io.Writer, n int, eligible func(name
 // RFC explains why the random sources together should supply at least this
 // much.
 //
-// The answer may exceed the 128 bits of an MD5 hash. That is not a limit on
+// The answer may exceed the size of the hash, such as 128 bits for MD5. That is not a limit on
 // the selection: the whole key is hashed again for each name, so a draw can
 // use more entropy than one hash holds.
 //
@@ -378,21 +409,19 @@ func format(sources []string) (string, error) {
 	return key.String(), nil
 }
 
-// hash derives the value for one selection: the MD5 of the key with the
-// selection's number, as two big-endian bytes, before and after it.
-func hash(key string, iter int) [md5.Size]byte {
+// message is what is hashed for one selection: the key with the selection's
+// number, as two big-endian bytes, before and after it.
+func message(key string, iter int) []byte {
 	affix := make([]byte, 2)
 	binary.BigEndian.PutUint16(affix, uint16(iter))
 
 	data := append(affix, []byte(key)...)
-	data = append(data, affix...)
-
-	return md5.Sum(data) //nolint:gosec // specified by RFC 3797
+	return append(data, affix...)
 }
 
-// modulo returns the remainder of a 128-bit big-endian dividend divided by a
-// 16-bit divisor.
-func modulo(divisor uint16, dividend [md5.Size]byte) (int, error) {
+// modulo returns the remainder of a big-endian dividend of any length divided
+// by a 16-bit divisor.
+func modulo(divisor uint16, dividend []byte) (int, error) {
 	if divisor == 0 {
 		return 0, errors.New("kleroterion: cannot divide by zero")
 	}
