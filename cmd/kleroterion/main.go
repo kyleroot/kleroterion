@@ -108,9 +108,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Pool of %d, selecting %d.\n", lottery.Size(), *n)
 	fmt.Fprintf(stdout, "List fingerprint (SHA-256): %s\n", fingerprint)
 	fmt.Fprintf(stdout, "%d bits of entropy needed.\n", bits)
-	if bits > kleroterion.MaxBitsEntropy {
-		fmt.Fprintf(stdout, "Note: that is more than the %d bits the procedure can use, so not every possible selection can come up.\n", kleroterion.MaxBitsEntropy)
-	}
 	fmt.Fprintln(stdout)
 	if _, err := io.WriteString(stdout, transcript.String()); err != nil {
 		fmt.Fprintln(stderr, err)

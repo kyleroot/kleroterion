@@ -224,7 +224,9 @@ func TestExplicitZeroShowsTheKeyAndSelectsNobody(t *testing.T) {
 	}
 }
 
-func TestWarnsWhenMoreEntropyIsNeededThanTheHashHolds(t *testing.T) {
+// A draw can use more entropy than one hash holds, so the figure stands alone,
+// with no warning.
+func TestLargeDrawPrintsTheEntropyNeeded(t *testing.T) {
 	var names strings.Builder
 	for i := 0; i < 200; i++ {
 		names.WriteString("name ")
@@ -235,7 +237,7 @@ func TestWarnsWhenMoreEntropyIsNeededThanTheHashHolds(t *testing.T) {
 	if status := run([]string{"-names", "-", "-n", "100", "-source", "1"}, strings.NewReader(names.String()), &out, &strings.Builder{}); status != 0 {
 		t.Fatalf("status %d", status)
 	}
-	if !strings.Contains(out.String(), "more than the 128 bits") {
-		t.Errorf("no warning in:\n%.300s", out.String())
+	if !strings.Contains(out.String(), "\n196 bits of entropy needed.\n\nKey is:\n") {
+		t.Errorf("unexpected output:\n%.300s", out.String())
 	}
 }

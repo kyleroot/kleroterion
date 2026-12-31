@@ -263,10 +263,6 @@ func TestEntropyNeeded(t *testing.T) {
 			t.Errorf("EntropyNeeded(%d, %d): err = %v, want ErrDrawSize", tc[0], tc[1], err)
 		}
 	}
-	// Half of a pool of 200 has more outcomes than a 128-bit hash can reach.
-	if got, _ := EntropyNeeded(100, 200); got <= MaxBitsEntropy {
-		t.Errorf("EntropyNeeded(100, 200) = %d, want more than %d", got, MaxBitsEntropy)
-	}
 }
 
 func TestModulo(t *testing.T) {

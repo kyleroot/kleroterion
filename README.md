@@ -124,7 +124,7 @@ Selection is in order, and a longer draw begins with the shorter one: if a selec
 ## What it does not do
 
 - It does not gather the random numbers, or judge how much entropy your sources hold. Section 3 of the RFC explains how to choose them. `EntropyNeeded` tells you how much you need.
-- MD5, which the RFC specifies, limits the usable entropy to 128 bits. It is used here to mix public numbers, not to protect anything.
+- MD5, which the RFC specifies, is used here to mix public numbers, not to protect anything. Its 128 bits do not limit the entropy a selection can use, because the whole key is hashed again for each name.
 - Pools of up to 65,535 names.
 - Alphanumeric sources, which the RFC strongly advises against, are not supported.
 
