@@ -106,6 +106,20 @@ Any row can be checked without this program. The hash is taken of the key with t
 printf '\0\0%s\0\0' '9319./2.5.8.10.12./9.18.26.34.41.45./' | sha256sum    # row 1; md5sum for MD5
 ```
 
+### Verifying a transcript independently
+
+`verify/verify.py` is a short, standalone Python 3 script that uses only the Python standard library (`fractions`, `hashlib`, `math.comb`). Anyone can read it before running it, and check a published transcript without trusting the Go program or installing Go:
+
+```sh
+python3 verify/verify.py \
+    --names volunteers.txt -n 10 \
+    --fingerprint 1b58e51b4163894cf0ee5ee43c5203d7b3e9c61593040442f032c5aeddcf0150 \
+    --source "9319" --source "2, 5, 12, 8, 10" --source "9, 18, 26, 34, 41, 45" \
+    --transcript result.txt
+```
+
+Add `--hash sha256` if SHA-256 was announced, and `--ineligible NAME` for anyone passed over. The verifier never guesses the hash or exclusions from the transcript: any difference in hash, count, fingerprint, key, working, or selection fails with a unified diff and status 1. Leaving out `--transcript` prints the recomputed draw in the same format as `kleroterion`.
+
 ## As a library
 
 ```go
@@ -156,11 +170,13 @@ Selection is in order, and a longer draw begins with the shorter one: if a selec
 - **Real selections.** Three IETF Nominations Committee draws, as announced by their chairs (2004, 2012 and 2013), are reproduced exactly: key, hashes and positions.
 - **A published SHA-256 example**, all fifteen rows. It is the worked example of [draft-eastlake-rfc3797bis-06](https://www.ietf.org/archive/id/draft-eastlake-rfc3797bis-06.txt), an expired proposal to replace the RFC. The draft's text describes HMAC-SHA-256, which this package does not offer, but the values in its example are plain SHA-256, used as the RFC uses MD5.
 - **The RFC's own program.** The C program printed in the RFC can be built with `hack/reference/build.sh`, and the tests then compare this package's output with its output, line for line, on thousands of generated cases. The script also builds it with SHA-256 in place of MD5, and that is compared in the same way. See below for two corrections made to that program.
+- **An independent Python verifier.** `verify/verify.py` re-implements RFC 3797 using only the Python standard library (`fractions.Fraction`, `hashlib`, `math.comb`), and has its own `unittest` suite (`verify/verify_test.py`). The Go tests compare `kleroterion` and its CLI against it across arbitrary-precision decimals, ineligible replacements, both hashes, fingerprints, invalid sources, and pools up to `MaxPoolSize` (65,535).
 - **Properties**, with [rapid](https://pgregory.net/rapid): the key holds exactly the numbers given, in order, checked against exact rational arithmetic; a draw selects distinct members of the pool; drawing everything is a permutation; a longer draw extends a shorter one; the working in each step is consistent; the entropy figure is exact.
 - **Fuzzing** of the number parser, the remainder and the draw.
 
 ```sh
 go test ./...
+python3 -m unittest discover -s verify -p '*_test.py' -v
 
 # against the RFC's program (needs a C compiler and OpenSSL headers)
 hack/reference/build.sh /tmp/rfc3797 && KLEROTERION_REFERENCE=/tmp/rfc3797 go test . -run Reference -rapid.checks=2000
