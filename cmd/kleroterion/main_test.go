@@ -55,6 +55,120 @@ func TestRFCExample(t *testing.T) {
 	}
 }
 
+var rfcArgs = []string{"-names", "-", "-n", "10", "-source", "9319", "-source", "2, 5, 12, 8, 10", "-source", "9, 18, 26, 34, 41, 45"}
+
+// The whole output without -ineligible, byte for byte.
+const rfcOutput = `Pool of 25, selecting 10.
+22 bits of entropy needed.
+
+Key is:
+ 9319./2.5.8.10.12./9.18.26.34.41.45./
+index        hex value of MD5        div  selected
+ 1  990DD0A5692A029A98B5E01AA28F3459  25  -> 17 <-
+ 2  3691E55CB63FCC37914430B2F70B5EC6  24  ->  7 <-
+ 3  FE814EDF564C190AC1D25753979990FA  23  ->  2 <-
+ 4  1863CCACEB568C31D7DDBDF1D4E91387  22  -> 16 <-
+ 5  F4AB33DF4889F0AF29C513905BE1D758  21  -> 25 <-
+ 6  13EAEB529F61ACFB9A29D0BA3A60DE4A  20  -> 23 <-
+ 7  992DB77C382CA2BDB9727001F3CDCCD9  19  ->  8 <-
+ 8  63AB4258ECA922976811C7F55C383CE7  18  -> 24 <-
+ 9  DFBC5AC97CED01B3A6E348E3CC63F40D  17  -> 19 <-
+10  31CB111C4A4EBE9287CEAE16FE51B909  16  -> 13 <-
+
+Selected, in order:
+ 1. Lee (17)
+ 2. Doc (7)
+ 3. Mary (2)
+ 4. Charity (16)
+ 5. Kasczynski (25)
+ 6. Envy (23)
+ 7. Sneazy (8)
+ 8. Anger (24)
+ 9. Chastity (19)
+10. Pandora (13)
+`
+
+// The same example with Charity, selected fourth, unable to serve. Every line
+// of the table up to the tenth is as before, and an eleventh is added.
+const rfcReplacementOutput = `Pool of 25, selecting 10.
+22 bits of entropy needed.
+
+Key is:
+ 9319./2.5.8.10.12./9.18.26.34.41.45./
+index        hex value of MD5        div  selected
+ 1  990DD0A5692A029A98B5E01AA28F3459  25  -> 17 <-
+ 2  3691E55CB63FCC37914430B2F70B5EC6  24  ->  7 <-
+ 3  FE814EDF564C190AC1D25753979990FA  23  ->  2 <-
+ 4  1863CCACEB568C31D7DDBDF1D4E91387  22  -> 16 <-  passed over
+ 5  F4AB33DF4889F0AF29C513905BE1D758  21  -> 25 <-
+ 6  13EAEB529F61ACFB9A29D0BA3A60DE4A  20  -> 23 <-
+ 7  992DB77C382CA2BDB9727001F3CDCCD9  19  ->  8 <-
+ 8  63AB4258ECA922976811C7F55C383CE7  18  -> 24 <-
+ 9  DFBC5AC97CED01B3A6E348E3CC63F40D  17  -> 19 <-
+10  31CB111C4A4EBE9287CEAE16FE51B909  16  -> 13 <-
+11  07FA46C122F164C215BBC72793B189A3  15  -> 22 <-
+
+Selected, in order:
+ 1. Lee (17)
+ 2. Doc (7)
+ 3. Mary (2)
+ 4. Kasczynski (25)
+ 5. Envy (23)
+ 6. Sneazy (8)
+ 7. Anger (24)
+ 8. Chastity (19)
+ 9. Pandora (13)
+10. Sloth (22)
+
+Passed over as ineligible:
+ Charity (16)
+`
+
+func TestWholeOutput(t *testing.T) {
+	for name, tc := range map[string]struct {
+		extra []string
+		want  string
+	}{
+		"nobody ineligible":            {nil, rfcOutput},
+		"ineligible, but not selected": {[]string{"-ineligible", "John"}, rfcOutput},
+		"one replaced":                 {[]string{"-ineligible", "Charity"}, rfcReplacementOutput},
+		"space around the name":        {[]string{"-ineligible", " Charity "}, rfcReplacementOutput},
+	} {
+		var out, errOut strings.Builder
+		args := append(append([]string(nil), rfcArgs...), tc.extra...)
+		status := run(args, strings.NewReader(rfcNames), &out, &errOut)
+		if status != 0 || errOut.Len() != 0 {
+			t.Errorf("%s: status %d, stderr %q", name, status, errOut.String())
+		}
+		if out.String() != tc.want {
+			t.Errorf("%s: output:\n%s\nwant:\n%s", name, out.String(), tc.want)
+		}
+	}
+}
+
+func TestIneligibleMistakesPrintNoResult(t *testing.T) {
+	for name, tc := range map[string]struct {
+		extra  []string
+		stderr string
+	}{
+		"not in the list":  {[]string{"-ineligible", "Charlie"}, `"Charlie" is not in the list`},
+		"different case":   {[]string{"-ineligible", "charity"}, `"charity" is not in the list`},
+		"blank":            {[]string{"-ineligible", ""}, `"" is not in the list`},
+		"given twice":      {[]string{"-ineligible", "Lee", "-ineligible", "Lee"}, `"Lee" is given twice`},
+		"too few eligible": {[]string{"-n", "24", "-ineligible", "Lee", "-ineligible", "Doc"}, "only 23 of the 25 names are eligible, and 24 were wanted"},
+	} {
+		var out, errOut strings.Builder
+		args := append(append([]string(nil), rfcArgs...), tc.extra...)
+		status := run(args, strings.NewReader(rfcNames), &out, &errOut)
+		if status != 1 || !strings.Contains(errOut.String(), tc.stderr) {
+			t.Errorf("%s: status %d, stderr %q; want status 1 and %q", name, status, errOut.String(), tc.stderr)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%s: printed %q despite the mistake", name, out.String())
+		}
+	}
+}
+
 func TestBlankLinesAndSpacesInTheNamesAreIgnored(t *testing.T) {
 	var plain, spaced strings.Builder
 	args := []string{"-names", "-", "-n", "2", "-source", "7 8 9"}

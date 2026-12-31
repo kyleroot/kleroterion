@@ -104,7 +104,8 @@ func (l *Lottery) Size() int {
 
 // Step is the working behind one selection.
 type Step struct {
-	// Index is the order of selection, counting from 1.
+	// Index is the turn in the order of selection, counting from 1. A name
+	// passed over uses up its turn.
 	Index int
 	// Hash is the MD5 value derived for this selection.
 	Hash [md5.Size]byte
@@ -123,13 +124,25 @@ func (l *Lottery) Steps(n int) ([]Step, error) {
 	if n < 0 || n > len(l.names) {
 		return nil, fmt.Errorf("%w: cannot select %d from a pool of %d", ErrDrawSize, n, len(l.names))
 	}
+	steps, _, err := l.walk(n, everyone)
+	return steps, err
+}
+
+// everyone is the test of eligibility that passes nobody over.
+func everyone(string) bool { return true }
+
+// walk goes through the names in order of selection until n eligible ones
+// have been found, or none are left. It returns the working for those, and
+// for the ineligible names passed over on the way. Passing a name over
+// changes nothing else: it uses up its turn like any other.
+func (l *Lottery) walk(n int, eligible func(name string) bool) (selected, passedOver []Step, err error) {
 	taken := make([]bool, len(l.names))
-	steps := make([]Step, 0, n)
-	for i, remaining := 0, len(l.names); i < n; i, remaining = i+1, remaining-1 {
+	selected = make([]Step, 0, n)
+	for i, remaining := 0, len(l.names); len(selected) < n && remaining > 0; i, remaining = i+1, remaining-1 {
 		sum := hash(l.key, i)
 		skip, err := modulo(uint16(remaining), sum)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// The selected name is the one at this offset among those left.
 		for position, isTaken := range taken {
@@ -138,13 +151,18 @@ func (l *Lottery) Steps(n int) ([]Step, error) {
 			}
 			if skip == 0 {
 				taken[position] = true
-				steps = append(steps, Step{Index: i + 1, Hash: sum, Remaining: remaining, Position: position + 1, Name: l.names[position]})
+				step := Step{Index: i + 1, Hash: sum, Remaining: remaining, Position: position + 1, Name: l.names[position]}
+				if eligible(step.Name) {
+					selected = append(selected, step)
+				} else {
+					passedOver = append(passedOver, step)
+				}
 				break
 			}
 			skip--
 		}
 	}
-	return steps, nil
+	return selected, passedOver, nil
 }
 
 // Draw selects n names from the pool and returns them in order of selection.
@@ -170,28 +188,23 @@ func (l *Lottery) Draw(n int) ([]string, error) {
 // turns out to be ineligible or declines: they are passed over and the next
 // in the order is taken, without disturbing anyone already chosen.
 //
+// It returns the working for each name selected and, separately, for each
+// name passed over on the way. Every Step is the one Steps gives for that
+// turn, so in selected the Index skips the turns of those passed over.
+//
 // It returns ErrDrawSize if n is negative or fewer than n names are eligible.
-func (l *Lottery) DrawEligible(n int, eligible func(name string) bool) ([]string, error) {
-	if n < 0 {
-		return nil, fmt.Errorf("%w: cannot select %d", ErrDrawSize, n)
+func (l *Lottery) DrawEligible(n int, eligible func(name string) bool) (selected, passedOver []Step, err error) {
+	if n < 0 || n > len(l.names) {
+		return nil, nil, fmt.Errorf("%w: cannot select %d from a pool of %d", ErrDrawSize, n, len(l.names))
 	}
-	order, err := l.Draw(len(l.names))
+	selected, passedOver, err = l.walk(n, eligible)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var names []string
-	for _, name := range order {
-		if len(names) == n {
-			break
-		}
-		if eligible(name) {
-			names = append(names, name)
-		}
+	if len(selected) < n {
+		return nil, nil, fmt.Errorf("%w: only %d of the %d names are eligible, and %d were wanted", ErrDrawSize, len(selected), len(l.names), n)
 	}
-	if len(names) < n {
-		return nil, fmt.Errorf("%w: only %d of the %d names are eligible, and %d were wanted", ErrDrawSize, len(names), len(l.names), n)
-	}
-	return names, nil
+	return selected, passedOver, nil
 }
 
 // WriteTranscript selects n names and writes the working in the layout of
@@ -199,20 +212,47 @@ func (l *Lottery) DrawEligible(n int, eligible func(name string) bool) ([]string
 // the divisor and the position selected, then the names. Anyone holding the
 // published list and the sources can reproduce it.
 func (l *Lottery) WriteTranscript(w io.Writer, n int) error {
-	steps, err := l.Steps(n)
+	return l.WriteTranscriptEligible(w, n, everyone)
+}
+
+// WriteTranscriptEligible writes the working behind DrawEligible, in the
+// layout of WriteTranscript. A name passed over keeps its line in the table,
+// with the hash, divisor and position it would have had anyway, and is marked
+// "passed over"; those names are listed after the names selected. If nobody
+// is passed over, the output is that of WriteTranscript.
+//
+// It returns ErrDrawSize, and writes nothing, if n is negative or fewer than
+// n names are eligible.
+func (l *Lottery) WriteTranscriptEligible(w io.Writer, n int, eligible func(name string) bool) error {
+	selected, passedOver, err := l.DrawEligible(n, eligible)
 	if err != nil {
 		return err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Key is:\n %s\n", l.key)
 	b.WriteString("index        hex value of MD5        div  selected\n")
-	for _, s := range steps {
-		fmt.Fprintf(&b, "%2d  %X  %2d  -> %2d <-\n", s.Index, s.Hash, s.Remaining, s.Position)
+	row := func(s Step, mark string) {
+		fmt.Fprintf(&b, "%2d  %X  %2d  -> %2d <-%s\n", s.Index, s.Hash, s.Remaining, s.Position, mark)
 	}
-	if len(steps) > 0 {
+	// The table has every turn in order. The last is always a selection.
+	passed := passedOver
+	for _, s := range selected {
+		for len(passed) > 0 && passed[0].Index < s.Index {
+			row(passed[0], "  passed over")
+			passed = passed[1:]
+		}
+		row(s, "")
+	}
+	if len(selected) > 0 {
 		b.WriteString("\nSelected, in order:\n")
-		for _, s := range steps {
-			fmt.Fprintf(&b, "%2d. %s (%d)\n", s.Index, s.Name, s.Position)
+		for i, s := range selected {
+			fmt.Fprintf(&b, "%2d. %s (%d)\n", i+1, s.Name, s.Position)
+		}
+	}
+	if len(passedOver) > 0 {
+		b.WriteString("\nPassed over as ineligible:\n")
+		for _, s := range passedOver {
+			fmt.Fprintf(&b, " %s (%d)\n", s.Name, s.Position)
 		}
 	}
 	_, err = io.WriteString(w, b.String())

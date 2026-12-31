@@ -40,6 +40,33 @@ Selected, in order:
 
 The key and the table are laid out as the RFC's reference program prints them, so the output can be compared with a run of that program, or checked by hand.
 
+### When someone selected cannot serve
+
+Run it again with the same list and sources, and name them with `-ineligible`, once for each person. With `-ineligible "Charity"`, the example above becomes:
+
+```
+ 3  FE814EDF564C190AC1D25753979990FA  23  ->  2 <-
+ 4  1863CCACEB568C31D7DDBDF1D4E91387  22  -> 16 <-  passed over
+ 5  F4AB33DF4889F0AF29C513905BE1D758  21  -> 25 <-
+ ...
+11  07FA46C122F164C215BBC72793B189A3  15  -> 22 <-
+
+Selected, in order:
+ 1. Lee (17)
+ 2. Doc (7)
+ 3. Mary (2)
+ 4. Kasczynski (25)
+ ...
+10. Sloth (22)
+
+Passed over as ineligible:
+ Charity (16)
+```
+
+Everyone else keeps their place, and the next in the order is added at the end. Do not take the person out of the names file instead: that changes the divisors and positions, and so the whole selection.
+
+A name must be spelled as it is in the list. One that is not in the list, or is given twice, is refused, and so is a draw for which too few eligible names remain. Someone named with `-ineligible` whom the draw never reaches does not appear in the output.
+
 ## As a library
 
 ```go
@@ -57,9 +84,10 @@ selected, err := lottery.Draw(10) // []string, in order of selection
 | | |
 |---|---|
 | `Draw(n)` | The `n` names selected, in order |
-| `DrawEligible(n, eligible)` | The same, passing over anyone `eligible` rejects, as the RFC prescribes when someone selected cannot serve |
+| `DrawEligible(n, eligible)` | The working for the first `n` whom `eligible` accepts and, separately, for those passed over, as the RFC prescribes when someone selected cannot serve |
 | `Steps(n)` | The working for each selection: hash, divisor, position in the list |
 | `WriteTranscript(w, n)` | That working, printed as above |
+| `WriteTranscriptEligible(w, n, eligible)` | The working of `DrawEligible`, with those passed over marked |
 | `Key()` | The key string derived from the sources |
 | `EntropyNeeded(n, p)` | Bits of entropy needed to select `n` of `p` fairly (section 3.3 of the RFC) |
 
