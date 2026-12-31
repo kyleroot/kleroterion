@@ -50,7 +50,8 @@ func MD5() Hash { return Hash{} }
 func SHA256() Hash { return Hash{&sha256Function} }
 
 // ParseHash returns the hash with the given name: "md5" or "sha256". Any
-// other name is refused with ErrInvalidHash.
+// other name is refused with ErrInvalidHash, including the names that String
+// gives, "MD5" and "SHA-256".
 func ParseHash(name string) (Hash, error) {
 	known := make([]string, len(hashes))
 	for i, h := range hashes {
@@ -62,7 +63,8 @@ func ParseHash(name string) (Hash, error) {
 	return Hash{}, fmt.Errorf("%w: %q is not one of %s", ErrInvalidHash, name, strings.Join(known, ", "))
 }
 
-// String returns the usual name of the hash, such as "MD5" or "SHA-256".
+// String returns the usual name of the hash, such as "MD5" or "SHA-256". It is
+// for people to read; ParseHash does not accept it.
 func (h Hash) String() string { return h.get().name }
 
 func (h Hash) get() *hashFunction {

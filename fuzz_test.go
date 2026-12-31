@@ -86,16 +86,19 @@ func FuzzDraw(f *testing.F) {
 	f.Add("9319", "2, 5, 12, 8, 10", uint16(25), int32(10))
 	f.Add("1", "2", uint16(0), int32(0))
 	f.Add("7", "8 9", uint16(300), int32(300))
+	f.Add("9319", "2, 5, 12, 8, 10", uint16(600+25), int32(10)) // SHA-256
+	f.Add("1", "2", uint16(600), int32(0))
 	f.Add("1", "2", uint16(3), int32(-1))
 	f.Add("", "x", uint16(3), int32(1))
 	f.Fuzz(func(t *testing.T, a, b string, size uint16, n int32) {
+		// The size also picks the hash. It is taken from the part that is then
+		// cut off, so that every pool size is tried with every hash.
+		h := hashes[int(size/600)%len(hashes)]
 		size %= 600 // keep each run quick
 		names := make([]string, size)
 		for i := range names {
 			names[i] = fmt.Sprintf("name-%d", i)
 		}
-		// The size also picks the hash, so both are fuzzed.
-		h := hashes[int(size)%len(hashes)]
 		lottery, err := NewLottery([]string{a, b}, names, WithHash(h))
 		if err != nil {
 			if !errors.Is(err, ErrInvalidSource) {

@@ -55,7 +55,8 @@ type settings struct {
 	hash Hash
 }
 
-// Option is an optional setting of a Lottery, for NewLottery.
+// Option is an optional setting of a Lottery, for NewLottery. A nil Option
+// sets nothing.
 type Option func(*settings)
 
 // WithHash makes a Lottery use h in place of MD5.
@@ -108,7 +109,9 @@ func NewLottery(sources []string, names []string, options ...Option) (*Lottery, 
 	}
 	lottery := &Lottery{names: append([]string(nil), names...), key: key}
 	for _, option := range options {
-		option(&lottery.settings)
+		if option != nil {
+			option(&lottery.settings)
+		}
 	}
 	return lottery, nil
 }

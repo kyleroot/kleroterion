@@ -111,6 +111,22 @@ func TestMD5IsTheDefault(t *testing.T) {
 	}
 }
 
+// A caller may leave an Option unset, so nil sets nothing.
+func TestNilOptionSetsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		options []Option
+		want    Hash
+	}{
+		{[]Option{nil}, MD5()},
+		{[]Option{WithHash(SHA256()), nil}, SHA256()},
+	} {
+		lottery, err := NewLottery(rfcSources, rfcNames, tc.options...)
+		if err != nil || lottery.Hash() != tc.want {
+			t.Errorf("hash is %v, %v; want %v", lottery.Hash(), err, tc.want)
+		}
+	}
+}
+
 func TestParseHash(t *testing.T) {
 	for name, want := range map[string]Hash{"md5": MD5(), "sha256": SHA256()} {
 		if got, err := ParseHash(name); err != nil || got != want {

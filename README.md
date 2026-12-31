@@ -100,7 +100,7 @@ The key is the same for both, so it does not show which hash was used. The table
 
 SHA-256 is no fairer than MD5 here: everything hashed is public, and what protects a draw is that nobody controls the sources. It is there for those who cannot use MD5, or would rather not have to explain it. Other RFC 3797 programs may offer only MD5, so check that others can verify your draw.
 
-Any row can be checked without this program. The hash is taken of the key with the row's number, counting from 0, as two bytes before and after it:
+Any row can be checked without this program. The hash is taken of the key with the row's number, counting from 0, before and after it as two big-endian bytes: `\0\0` for the first row, `\0\1` for the second.
 
 ```sh
 printf '\0\0%s\0\0' '9319./2.5.8.10.12./9.18.26.34.41.45./' | sha256sum    # row 1; md5sum for MD5
