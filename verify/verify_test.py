@@ -522,7 +522,15 @@ class TestTranscriptVerification(unittest.TestCase):
         for escaped in ("\\x1b", "\\x0d", "\\x9b", "\\u202e"):
             self.assertIn(escaped, err)
 
-        # 10. Unrecognized transcript header (also escaping control chars in filename).
+        # 10. Characters that str.splitlines also splits at do not break a line in the diff.
+        for ch in ("\r", "\x0b", "\x0c", "\x1c", "\x85", "\u2028"):
+            altered = RFC_CLI_OUTPUT.replace(" 1. Lee (17)", f" 1. Lee{ch}Smith (17)")
+            status, out, err = _run_cli(self._base_args("--transcript", "-"), altered)
+            self.assertEqual((status, out), (1, ""))
+            self.assertIn("Smith (17)\n", err)
+            self.assertNotIn("No newline at end of file", err)
+
+        # 11. Unrecognized transcript header (also escaping control chars in filename).
         status, out, err = _run_cli(self._base_args("--transcript", "-"), "hello world\n")
         self.assertEqual((status, out), (1, ""))
         self.assertIn("unrecognized transcript", err)

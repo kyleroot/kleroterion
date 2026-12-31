@@ -226,6 +226,11 @@ def _sanitize_text(text: str) -> str:
     return "".join(_escape_char(ch) for ch in text)
 
 
+def _split_lines(text: str) -> list[str]:
+    """Split after each newline only; str.splitlines also splits at \\r, \\x1c and others."""
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
+
+
 def _sanitize_diff_line(line: str) -> str:
     has_nl = line.endswith("\n")
     body = line[:-1] if has_nl else line
@@ -262,8 +267,8 @@ def verify_transcript(
     diff = "".join(
         _sanitize_diff_line(line)
         for line in difflib.unified_diff(
-            expected.splitlines(keepends=True),
-            normalized.splitlines(keepends=True),
+            _split_lines(expected),
+            _split_lines(normalized),
             fromfile="expected",
             tofile=label,
         )
