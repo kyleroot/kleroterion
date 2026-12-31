@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Independent RFC 3797 verifier for kleroterion draws.
 
-Uses only the Python standard library (fractions.Fraction, hashlib, math.comb,
-and arbitrary-precision integers) so participants can read the whole script and
-check a published transcript without trusting the Go binary or toolchain.
+Requires Python 3.8 or later and uses only the Python standard library
+(decimal.Decimal, hashlib, math.comb, and arbitrary-precision integers) so
+participants can read the whole script and check a published transcript without
+trusting the Go binary or toolchain.
 
 Examples:
     # Verify a published transcript:
@@ -20,8 +21,8 @@ Examples:
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal
 import difflib
-from fractions import Fraction
 import hashlib
 import math
 import re
@@ -49,9 +50,24 @@ class Step(NamedTuple):
     passed_over: bool
 
 
+def _is_space(ch: str) -> bool:
+    # Match Go's strings.TrimSpace / unicode.IsSpace, which does not strip
+    # ASCII separator controls \x1c-\x1f.
+    return ch.isspace() and not ("\x1c" <= ch <= "\x1f")
+
+
+def _trim_space(s: str) -> str:
+    start, end = 0, len(s)
+    while start < end and _is_space(s[start]):
+        start += 1
+    while end > start and _is_space(s[end - 1]):
+        end -= 1
+    return s[start:end]
+
+
 def read_names(text: str) -> list[str]:
     """Read a published list of names: one per line, skipping blanks."""
-    names = [name for line in text.split("\n") if (name := line.strip())]
+    names = [name for line in text.split("\n") if (name := _trim_space(line))]
     if len(names) > MAX_POOL_SIZE:
         raise ValueError(f"{len(names)} names, more than the {MAX_POOL_SIZE} supported")
     seen: dict[str, int] = {}
@@ -67,7 +83,7 @@ def list_fingerprint(names: list[str]) -> str:
     for i, name in enumerate(names, start=1):
         if "\n" in name:
             raise ValueError(f"name {i} ({name!r}) has a newline in it")
-    payload = "".join(f"{name}\n" for name in names).encode("utf-8")
+    payload = "".join(f"{name}\n" for name in names).encode("utf-8", "surrogateescape")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -77,7 +93,7 @@ def format_key(sources: list[str]) -> str:
         raise ValueError("no sources given")
     fields: list[str] = []
     for i, source in enumerate(sources, start=1):
-        numbers: list[tuple[Fraction, str]] = []
+        numbers: list[tuple[Decimal, str]] = []
         for token in SEPARATOR_RE.split(source):
             if not token:
                 continue
@@ -95,7 +111,7 @@ def format_key(sources: list[str]) -> str:
                 )
             whole, _, frac = token.partition(".")
             canonical = f"{whole.lstrip('0') or '0'}.{frac.rstrip('0')}"
-            numbers.append((Fraction(token), canonical))
+            numbers.append((Decimal(token), canonical))
         if not numbers:
             raise ValueError(f"source {i} ({source!r}) holds no numbers")
         numbers.sort(key=lambda item: item[0])
@@ -108,7 +124,7 @@ def parse_ineligible(given: list[str], published: list[str]) -> set[str]:
     listed = set(published)
     result: set[str] = set()
     for raw in given:
-        name = raw.strip()
+        name = _trim_space(raw)
         if name not in listed:
             raise ValueError(f"ineligible name {name!r} is not in the list")
         if name in result:
@@ -197,6 +213,28 @@ def render_cli(names: list[str], key: str, hash_name: str, n: int, steps: list[S
     return header + render_bare(key, hash_name, steps)
 
 
+def _escape_char(ch: str) -> str:
+    code = ord(ch)
+    if 0xDC80 <= code <= 0xDCFF:
+        return f"\\x{code - 0xDC00:02x}"
+    if unicodedata.category(ch) in ("Cc", "Cf"):
+        return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
+    return ch
+
+
+def _sanitize_text(text: str) -> str:
+    return "".join(_escape_char(ch) for ch in text)
+
+
+def _sanitize_diff_line(line: str) -> str:
+    has_nl = line.endswith("\n")
+    body = line[:-1] if has_nl else line
+    escaped = _sanitize_text(body)
+    if has_nl:
+        return escaped + "\n"
+    return escaped + "\n\\ No newline at end of file\n"
+
+
 def verify_transcript(
     expected_cli: str,
     expected_bare: str,
@@ -205,8 +243,9 @@ def verify_transcript(
 ) -> str | None:
     """Compare actual against expected CLI or bare transcript.
 
-    Returns None on exact match (after CRLF normalization), or an error message
-    with a unified diff on mismatch.
+    Returns None on exact match (after CRLF normalization and allowing a single
+    missing trailing newline), or an error message with a sanitized unified
+    diff on mismatch.
     """
     normalized = actual.replace("\r\n", "\n")
     if normalized.startswith("Pool of "):
@@ -214,11 +253,15 @@ def verify_transcript(
     elif normalized.startswith("Key is:\n"):
         expected = expected_bare
     else:
-        return f"{label}: unrecognized transcript (must begin with 'Pool of ' or 'Key is:')"
-    if normalized == expected:
+        return (
+            f"{_sanitize_text(label)}: unrecognized transcript "
+            "(must begin with 'Pool of ' or 'Key is:')"
+        )
+    if normalized == expected or (not normalized.endswith("\n") and normalized + "\n" == expected):
         return None
     diff = "".join(
-        difflib.unified_diff(
+        _sanitize_diff_line(line)
+        for line in difflib.unified_diff(
             expected.splitlines(keepends=True),
             normalized.splitlines(keepends=True),
             fromfile="expected",
@@ -249,12 +292,14 @@ class _Parser(argparse.ArgumentParser):
 
     def _print_message(self, message: str, file: TextIO | None = None) -> None:
         if message:
-            target = self._out if file is sys.stdout else self._err
-            target.write(message)
+            if file is sys.stdout:
+                _write_stdout(self._out, message)
+            else:
+                _write_stderr(self._err, message)
 
     def exit(self, status: int = 0, message: str | None = None) -> None:  # type: ignore[override]
         if message:
-            self._err.write(message)
+            _write_stderr(self._err, message)
         raise _CLIExit(status)
 
 
@@ -262,10 +307,30 @@ def _read_text(path: str, stdin: TextIO) -> str:
     if path == "-":
         buf = getattr(stdin, "buffer", None)
         if buf is not None:
-            return buf.read().decode("utf-8")
+            return buf.read().decode("utf-8", "surrogateescape")
         return stdin.read()
-    with open(path, "r", encoding="utf-8", newline="") as f:
+    with open(path, "r", encoding="utf-8", errors="surrogateescape", newline="") as f:
         return f.read()
+
+
+def _write_stdout(stdout: TextIO, text: str) -> None:
+    buf = getattr(stdout, "buffer", None)
+    if buf is not None:
+        buf.write(text.encode("utf-8", "surrogateescape"))
+        buf.flush()
+        return
+    stdout.write(text)
+
+
+def _write_stderr(stderr: TextIO, text: str) -> None:
+    safe = "".join(
+        f"\\x{ord(ch) - 0xDC00:02x}" if 0xDC80 <= ord(ch) <= 0xDCFF else ch
+        for ch in text
+    )
+    enc = getattr(stderr, "encoding", None)
+    if enc:
+        safe = safe.encode(enc, "backslashreplace").decode(enc)
+    stderr.write(safe)
 
 
 def run(argv: list[str], stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
@@ -319,9 +384,9 @@ def run(argv: list[str], stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
         return exc.status
 
     if args.names == "-" and args.transcript == "-":
-        print(
-            "verify.py: cannot read both --names and --transcript from standard input",
-            file=stderr,
+        _write_stderr(
+            stderr,
+            "verify.py: cannot read both --names and --transcript from standard input\n",
         )
         return 2
 
@@ -343,31 +408,32 @@ def run(argv: list[str], stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
         steps = draw(key, names, args.hash, args.n, ineligible)
         expected_bare = render_bare(key, args.hash, steps)
         expected_cli = render_cli(names, key, args.hash, args.n, steps)
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        print(f"verify.py: {exc}", file=stderr)
+    except (OSError, ValueError) as exc:
+        _write_stderr(stderr, f"verify.py: {exc}\n")
         return 1
 
     if args.transcript is None:
-        stdout.write(expected_cli)
+        _write_stdout(stdout, expected_cli)
         return 0
 
     try:
         actual = _read_text(args.transcript, stdin)
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"verify.py: {exc}", file=stderr)
+    except OSError as exc:
+        _write_stderr(stderr, f"verify.py: {exc}\n")
         return 1
 
     label = "<stdin>" if args.transcript == "-" else args.transcript
     mismatch = verify_transcript(expected_cli, expected_bare, actual, label)
     if mismatch is not None:
-        print(f"verify.py: {mismatch}", file=stderr, end="" if mismatch.endswith("\n") else "\n")
+        suffix = "" if mismatch.endswith("\n") else "\n"
+        _write_stderr(stderr, f"verify.py: {mismatch}{suffix}")
         return 1
 
     display_hash = HASHES[args.hash][0]
-    print(
+    _write_stdout(
+        stdout,
         f"OK: verified {args.n} selected from pool of {len(names)} "
-        f"({display_hash}, fingerprint {fingerprint})",
-        file=stdout,
+        f"({display_hash}, fingerprint {fingerprint})\n",
     )
     return 0
 

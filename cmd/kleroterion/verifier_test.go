@@ -12,8 +12,15 @@ import (
 	"github.com/kyleroot/kleroterion"
 )
 
+// verifierPython returns the path to python3, or skips the test when it is
+// not available. It stats verify/verify.py so go test invalidates cached
+// results whenever the script changes.
 func verifierPython(t *testing.T) string {
 	t.Helper()
+	script := filepath.Join("..", "..", "verify", "verify.py")
+	if _, err := os.Stat(script); err != nil {
+		t.Fatalf("stat %s: %v", script, err)
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is not on PATH; skipping comparisons against verify/verify.py")
@@ -48,6 +55,7 @@ func TestCLIAgainstVerifier(t *testing.T) {
 
 	rfcPath := writeNames("rfc.txt", rfcNames)
 	emptyPath := writeNames("empty.txt", "")
+	edgePath := writeNames("edge.txt", "Ren\xe9\nŁukasz\n\x1cAlice\x1f\n")
 
 	var maxList strings.Builder
 	for i := 1; i <= kleroterion.MaxPoolSize; i++ {
@@ -100,6 +108,13 @@ func TestCLIAgainstVerifier(t *testing.T) {
 			namesPath: maxPath,
 			n:         "20",
 			sources:   []string{"9319", "0.50 .25 123456789012345678901234567890"},
+			hash:      "sha256",
+		},
+		{
+			name:      "latin1 unicode control edges and long numbers",
+			namesPath: edgePath,
+			n:         "3",
+			sources:   []string{strings.Repeat("9", 5000) + "2 " + strings.Repeat("9", 5000) + "1"},
 			hash:      "sha256",
 		},
 	}
@@ -166,14 +181,15 @@ func TestCLIVerifierCatchesTampering(t *testing.T) {
 	}
 	transcript := out.String()
 
-	// Checking a SHA-256 transcript without --hash sha256 (default MD5) must fail.
+	// Checking a SHA-256 transcript without --hash sha256 (default MD5) must fail with a diff.
 	basePy := []string{
 		"--names=" + namesPath, "-n=10",
 		"--source=9319", "--source=2, 5, 12, 8, 10", "--source=9, 18, 26, 34, 41, 45",
 		"--transcript=-",
 	}
-	if stdout, _, err := runVerifierCLI(python, transcript, basePy...); err == nil {
-		t.Fatalf("verify.py accepted SHA-256 transcript under default MD5 (stdout %q)", stdout)
+	stdout, stderr, err := runVerifierCLI(python, transcript, basePy...)
+	if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 || !strings.Contains(stderr, "--- expected") || strings.Contains(stderr, "Traceback") {
+		t.Fatalf("verify.py did not report diff on MD5/SHA-256 mismatch: err=%v stdout=%q stderr=%q", err, stdout, stderr)
 	}
 
 	// Flipping one hex digit in row 1 under --hash sha256 must fail with a diff.
@@ -186,8 +202,8 @@ func TestCLIVerifierCatchesTampering(t *testing.T) {
 	if tampered == transcript {
 		t.Fatal("failed to construct tampered transcript")
 	}
-	_, stderr, err := runVerifierCLI(python, tampered, append(basePy, "--hash=sha256")...)
-	if err == nil || !strings.Contains(stderr, "--- expected") {
-		t.Fatalf("verify.py did not report diff on tampered transcript: err=%v stderr=%q", err, stderr)
+	stdout, stderr, err = runVerifierCLI(python, tampered, append(basePy, "--hash=sha256")...)
+	if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 || !strings.Contains(stderr, "--- expected") || strings.Contains(stderr, "Traceback") {
+		t.Fatalf("verify.py did not report diff on tampered transcript: err=%v stdout=%q stderr=%q", err, stdout, stderr)
 	}
 }

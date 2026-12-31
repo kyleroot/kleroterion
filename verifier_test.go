@@ -2,6 +2,7 @@ package kleroterion
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,9 +14,14 @@ import (
 )
 
 // verifierPython returns the path to python3, or skips the test when it is
-// not available.
+// not available. It stats verify/verify.py so go test invalidates cached
+// results whenever the script changes.
 func verifierPython(t *testing.T) string {
 	t.Helper()
+	script := filepath.Join("verify", "verify.py")
+	if _, err := os.Stat(script); err != nil {
+		t.Fatalf("stat %s: %v", script, err)
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is not on PATH; skipping comparisons against verify/verify.py")
@@ -124,6 +130,9 @@ func TestAgainstVerifierInvalidSources(t *testing.T) {
 		{"1 ２ 3"}, {"1 ٣ 3"}, {"1 ५ 3"}, {"1 ½ 3"}, {"1 ² 3"}, {"1 Ⅳ 3"}, {"1 ② 3"}, {"1 〇 3"},
 		{"1 ２５ 3"}, {"1 ．５ 3"}, {"1 no２ 3"}, {"1 2５ 3"}, {"9319", "4 and ５"},
 	} {
+		if _, err := NewLottery(sources, []string{"a", "b", "c"}); !errors.Is(err, ErrInvalidSource) {
+			t.Errorf("NewLottery(%q) err = %v, want ErrInvalidSource", sources, err)
+		}
 		args := []string{"--names=" + namesPath, "-n=1"}
 		for _, s := range sources {
 			args = append(args, "--source="+s)
@@ -131,10 +140,53 @@ func TestAgainstVerifierInvalidSources(t *testing.T) {
 		stdout, stderr, err := runVerifier(python, "", args...)
 		if err == nil {
 			t.Errorf("verify.py accepted invalid sources %q (stdout %q)", sources, stdout)
+			continue
 		}
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() != 1 {
-			t.Errorf("verify.py(%q) exited %d, want 1 (stderr %q)", sources, exitErr.ExitCode(), stderr)
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok || exitErr.ExitCode() != 1 || !strings.HasPrefix(stderr, "verify.py: source ") || strings.Contains(stderr, "Traceback") {
+			t.Errorf("verify.py(%q): err=%v, stderr=%q; want exit 1 with 'verify.py: source ' error", sources, err, stderr)
 		}
+	}
+}
+
+// Edge cases: numbers over 4,300 digits, non-UTF-8 (Latin-1) names, and ASCII
+// separator controls (\x1c-\x1f) at the edges of names.
+func TestAgainstVerifierEdgeCases(t *testing.T) {
+	python := verifierPython(t)
+	names := []string{"Ren\xe9", "Łukasz", "\x1cAlice\x1f", "\x1dBob\x1e"}
+	namesPath := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(namesPath, []byte(strings.Join(names, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := ListFingerprint(names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := []string{
+		strings.Repeat("9", 5000) + "2 " + strings.Repeat("9", 5000) + "1",
+		"0." + strings.Repeat("0", 5000) + "2 0." + strings.Repeat("0", 5000) + "10",
+	}
+	lottery, err := NewLottery(sources, names, WithHash(SHA256()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var transcript strings.Builder
+	if err := lottery.WriteTranscript(&transcript, len(names)); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{
+		"--names=" + namesPath,
+		fmt.Sprintf("-n=%d", len(names)),
+		"--hash=sha256",
+		"--fingerprint=" + fingerprint,
+		"--transcript=-",
+	}
+	for _, s := range sources {
+		args = append(args, "--source="+s)
+	}
+	stdout, stderr, err := runVerifier(python, transcript.String(), args...)
+	if err != nil || !strings.HasPrefix(stdout, "OK:") {
+		t.Fatalf("verifier failed on edge cases: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 	}
 }
 

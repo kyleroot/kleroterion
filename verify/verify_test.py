@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -286,10 +289,30 @@ class TestFormattingAndEdgeCases(unittest.TestCase):
             ),
             (["0.1234567891 0.1234567890"], "0.1234567890.1234567891/"),
             (["1.9 10 9"], "1.99.10./"),
+            # Numbers well past Python's 4,300-digit int-from-string limit.
+            (
+                ["9" * 5000 + "2 " + "9" * 5000 + "1"],
+                "9" * 5000 + "1." + "9" * 5000 + "2./",
+            ),
+            (
+                ["0." + "0" * 5000 + "2 0." + "0" * 5000 + "10"],
+                "0." + "0" * 5000 + "10." + "0" * 5000 + "2/",
+            ),
         ]
         for sources, want in cases:
             with self.subTest(sources=sources):
                 self.assertEqual(verify.format_key(sources), want)
+
+    def test_trim_space_preserves_ascii_separators(self) -> None:
+        # Go's strings.TrimSpace does not strip \x1c-\x1f; verify.py matches.
+        for ch in ("\x1c", "\x1d", "\x1e", "\x1f"):
+            with self.subTest(ch=repr(ch)):
+                names = verify.read_names(f" {ch}Alice{ch} \nBob\n")
+                self.assertEqual(names, [f"{ch}Alice{ch}", "Bob"])
+                self.assertEqual(
+                    verify.parse_ineligible([f" {ch}Alice{ch} "], names),
+                    {f"{ch}Alice{ch}"},
+                )
 
     def test_invalid_sources_refused(self) -> None:
         bad_cases = [
@@ -402,6 +425,14 @@ class TestTranscriptVerification(unittest.TestCase):
         status, out, err = _run_cli(self._base_args("--transcript", "-"), crlf)
         self.assertEqual((status, err), (0, ""))
 
+        # A transcript missing only its final newline (e.g. from copy-paste) verifies.
+        status, out, err = _run_cli(
+            self._base_args("--transcript", "-"),
+            RFC_CLI_OUTPUT.rstrip("\n"),
+        )
+        self.assertEqual((status, err), (0, ""))
+        self.assertIn("OK:", out)
+
         # Replacement transcript verifies when --ineligible is provided.
         status, out, err = _run_cli(
             self._base_args("--ineligible", "Charity", "--transcript", "-"),
@@ -459,7 +490,7 @@ class TestTranscriptVerification(unittest.TestCase):
         self.assertEqual((status, out), (1, ""))
         self.assertIn("invalid fingerprint", err)
 
-        # 7. Trailing extra line.
+        # 7. Trailing extra line or extra blank line.
         status, out, err = _run_cli(
             self._base_args("--transcript", "-"),
             RFC_CLI_OUTPUT + "11. Extra (1)\n",
@@ -467,10 +498,103 @@ class TestTranscriptVerification(unittest.TestCase):
         self.assertEqual((status, out), (1, ""))
         self.assertIn("Extra", err)
 
-        # 8. Unrecognized transcript header.
+        status, out, err = _run_cli(
+            self._base_args("--transcript", "-"),
+            RFC_CLI_OUTPUT + "\n",
+        )
+        self.assertEqual((status, out), (1, ""))
+
+        # 8. Mismatched final line without a trailing newline says so in the diff.
+        bad_last = RFC_CLI_OUTPUT.replace("10. Pandora (13)\n", "10. Pandora (99)")
+        status, out, err = _run_cli(self._base_args("--transcript", "-"), bad_last)
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("\\ No newline at end of file", err)
+
+        # 9. Hostile terminal control sequences & bidi overrides are escaped in diffs.
+        hostile = RFC_CLI_OUTPUT.replace(
+            " 1. Lee (17)",
+            " 1. Lee (17)\x1b[2J\x1b[HOK: fake\r\x9b31m\u202e",
+        )
+        status, out, err = _run_cli(self._base_args("--transcript", "-"), hostile)
+        self.assertEqual((status, out), (1, ""))
+        for raw in ("\x1b", "\r", "\x9b", "\u202e"):
+            self.assertNotIn(raw, err)
+        for escaped in ("\\x1b", "\\x0d", "\\x9b", "\\u202e"):
+            self.assertIn(escaped, err)
+
+        # 10. Unrecognized transcript header (also escaping control chars in filename).
         status, out, err = _run_cli(self._base_args("--transcript", "-"), "hello world\n")
         self.assertEqual((status, out), (1, ""))
         self.assertIn("unrecognized transcript", err)
+
+    def test_non_utf8_names_and_cp1252_output(self) -> None:
+        script = os.path.abspath(verify.__file__)
+
+        # 1. Latin-1 names file: exact byte fingerprint, recompute, verify, and safe diff.
+        latin1_path = os.path.join(self._dir.name, "latin1.txt")
+        raw_names = b"Ren\xe9\nZo\xeb\n"
+        with open(latin1_path, "wb") as f:
+            f.write(raw_names)
+        want_fp = hashlib.sha256(raw_names).hexdigest()
+
+        res = subprocess.run(
+            [sys.executable, script, "--names", latin1_path, "-n", "2", "--source", "1", "--fingerprint", want_fp],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(b"Ren\xe9", res.stdout)
+        self.assertIn(b"Zo\xeb", res.stdout)
+
+        ver = subprocess.run(
+            [
+                sys.executable, script, "--names", latin1_path, "-n", "2",
+                "--source", "1", "--fingerprint", want_fp, "--transcript", "-",
+            ],
+            input=res.stdout,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(ver.returncode, 0, ver.stderr)
+        self.assertTrue(ver.stdout.startswith(b"OK:"))
+
+        tampered = res.stdout.replace(b"Ren\xe9", b"Ren\xe8")
+        bad = subprocess.run(
+            [sys.executable, script, "--names", latin1_path, "-n", "2", "--source", "1", "--transcript", "-"],
+            input=tampered,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn(b"\\xe8", bad.stderr)
+
+        # 2. Windows-like cp1252 IO encoding with non-cp1252 UTF-8 name (Łukasz).
+        utf8_path = os.path.join(self._dir.name, "utf8.txt")
+        with open(utf8_path, "wb") as f:
+            f.write("Łukasz\nAlice\n".encode("utf-8"))
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+
+        res2 = subprocess.run(
+            [sys.executable, script, "--names", utf8_path, "-n", "2", "--source", "1"],
+            capture_output=True,
+            env=env,
+            check=False,
+        )
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertIn("Łukasz".encode("utf-8"), res2.stdout)
+
+        # Tampered diff under cp1252 also exits cleanly without UnicodeEncodeError.
+        tampered2 = res2.stdout.replace("Łukasz".encode("utf-8"), "ŁukasX".encode("utf-8"))
+        bad2 = subprocess.run(
+            [sys.executable, script, "--names", utf8_path, "-n", "2", "--source", "1", "--transcript", "-"],
+            input=tampered2,
+            capture_output=True,
+            env=env,
+            check=False,
+        )
+        self.assertEqual(bad2.returncode, 1)
+        self.assertNotIn(b"Traceback", bad2.stderr)
+        self.assertIn(b"--- expected", bad2.stderr)
 
 
 if __name__ == "__main__":
