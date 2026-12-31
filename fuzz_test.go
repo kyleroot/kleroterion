@@ -56,10 +56,14 @@ func FuzzFormat(f *testing.F) {
 		if rest := strings.Trim(key, "0123456789./"); rest != "" {
 			t.Fatalf("format(%q, %q) = %q holds something other than digits, points and slashes", a, b, key)
 		}
-		// No digit or numeral was passed over.
-		for _, r := range a + b {
-			if unicode.IsNumber(r) && (r < '0' || r > '9') {
-				t.Fatalf("format(%q, %q) = %q: %#U was ignored", a, b, key, r)
+		// No digit or numeral was passed over. The sources are looked at one
+		// by one: joined, a stray byte at the end of one and another at the
+		// start of the next could make a digit that is in neither.
+		for _, source := range []string{a, b} {
+			for _, r := range source {
+				if unicode.IsNumber(r) && (r < '0' || r > '9') {
+					t.Fatalf("format(%q, %q) = %q: %#U was ignored", a, b, key, r)
+				}
 			}
 		}
 		// Both sources hold the same count of numbers as their fields hold points.

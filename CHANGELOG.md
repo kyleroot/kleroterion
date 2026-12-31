@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A wrong warning about large draws.** When a selection needed more than 128 bits of entropy, the command said that not every selection could come up. The size of an MD5 hash limits one hash, not the whole draw: the key is hashed again for each name. The warning is gone. No selection changes.
+
+### Removed
+
+- `MaxBitsEntropy`, which stated the same limit.
+
 ### Added
 
 - `ListFingerprint`: a SHA-256 fingerprint of the published list and its order, so that two people can confirm they used the same one. The command prints it on a new line above the working; keys, selections and the working are unchanged.

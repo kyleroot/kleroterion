@@ -23,14 +23,9 @@ import (
 	"unicode"
 )
 
-const (
-	// MaxBitsEntropy is the most entropy a selection can use, whatever the
-	// sources supply. It is limited by the hash the RFC specifies, MD5.
-	MaxBitsEntropy = 128
-	// MaxPoolSize is the largest pool the procedure supports: the counter
-	// mixed into each hash is two bytes long.
-	MaxPoolSize = 65535
-)
+// MaxPoolSize is the largest pool the procedure supports: the counter mixed
+// into each hash is two bytes long.
+const MaxPoolSize = 65535
 
 var (
 	// ErrInvalidSource reports a random source that holds no number, or
@@ -270,8 +265,11 @@ func (l *Lottery) WriteTranscriptEligible(w io.Writer, n int, eligible func(name
 // names from a pool of p without favouring any outcome: the base-2 logarithm
 // of the number of ways of choosing n from p, rounded up. Section 3.3 of the
 // RFC explains why the random sources together should supply at least this
-// much. If the answer exceeds MaxBitsEntropy, no sources can supply enough:
-// some selections can never come up.
+// much.
+//
+// The answer may exceed the 128 bits of an MD5 hash. That is not a limit on
+// the selection: the whole key is hashed again for each name, so a draw can
+// use more entropy than one hash holds.
 //
 // It returns ErrDrawSize if n is negative or larger than p.
 func EntropyNeeded(n, p int) (int, error) {
